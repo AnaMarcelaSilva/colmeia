@@ -280,8 +280,8 @@ impl Conversas {
         {
             self.escolhida = None;
         }
-        // Com o painel da barra lateral aberto, a lista das conversas fica
-        // nele e a conversa toma o painel inteiro; recolhido, a lista vem aqui.
+        // A lista das conversas fica aqui; sem ela (`com_lista` falso), a
+        // conversa toma o painel inteiro.
         let direita = if com_lista {
             let lista = Rect::from_min_size(area.min, vec2(LARGURA_LISTA.min(area.width() * 0.36), area.height()));
             painel(ui, lista);
@@ -592,115 +592,6 @@ fn linha_da_tarefa(pintor: &egui::Painter, rect: Rect, t: &Tarefa, rotulos: Opti
     texto_cortado(pintor, pos2(x, rect.top() + 38.0), &partes.join(" · "), FontId::proportional(11.5), cor_sub, largura - largura_hora);
     if largura_hora > 0.0 {
         pintor.galley(pos2(rect.right() - 10.0 - g_hora.size().x, rect.top() + 38.0 - g_hora.size().y / 2.0), g_hora, p.suave);
-    }
-}
-
-/// A altura de uma conversa na lista do painel da barra lateral.
-pub const LINHA_PAINEL: f32 = 46.0;
-
-/// As conversas do workspace no painel da barra lateral: as tarefas que
-/// têm agente, nos mesmos grupos da aba (quem espera você primeiro), em
-/// linhas de título e agente. Com mais de seis, um campo de busca em cima.
-/// Devolve a tarefa clicada.
-pub fn lista_no_painel(
-    ui: &mut egui::Ui,
-    tarefas: &[Tarefa],
-    projetos: &HashSet<i64>,
-    escolhida: Option<i64>,
-    busca: &mut String,
-    rotulos: Option<&HashMap<i64, String>>,
-) -> Option<i64> {
-    let p = cores();
-    let com_agente: Vec<usize> = tarefas.iter().enumerate().filter(|(_, t)| projetos.contains(&t.projeto_id) && !t.agentes.is_empty()).map(|(i, _)| i).collect();
-    if com_agente.is_empty() {
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-        ui.painter().text(r.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, "Nenhuma conversa ainda.", FontId::proportional(12.0), p.suave);
-        return None;
-    }
-    if com_agente.len() > 6 {
-        let largura = ui.available_width() - 8.0;
-        ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            ui.add_space(4.0);
-            let campo = ui.add(
-                egui::TextEdit::singleline(busca)
-                    .id(Id::new("painel-busca-conversa"))
-                    .hint_text("Buscar conversa")
-                    .desired_width(largura)
-                    .margin(egui::Margin::symmetric(10, 5)),
-            );
-            if campo.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-                busca.clear();
-            }
-        });
-        ui.add_space(4.0);
-    } else {
-        busca.clear();
-    }
-    let termo = busca.trim().to_lowercase();
-    let mut indices: Vec<usize> = com_agente.into_iter().filter(|&i| termo.is_empty() || tarefas[i].titulo.to_lowercase().contains(&termo)).collect();
-    indices.sort_by_key(|&i| (grupo_da(&tarefas[i]), std::cmp::Reverse(tarefas[i].id)));
-    if indices.is_empty() {
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-        ui.painter().text(r.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, "Nenhuma conversa com esse nome.", FontId::proportional(12.0), p.suave);
-        return None;
-    }
-    let mut escolher = None;
-    let mut grupo_atual = None;
-    let largura = ui.available_width();
-    for i in indices {
-        let t = &tarefas[i];
-        let g = grupo_da(t);
-        // Os grupos se separam por um respiro (a seção já tem o título;
-        // o estado está na linha de cada conversa).
-        if grupo_atual.is_some_and(|atual| atual != g) {
-            ui.add_space(8.0);
-        }
-        grupo_atual = Some(g);
-        let (rect, r) = ui.allocate_exact_size(vec2(largura, LINHA_PAINEL), Sense::click());
-        let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
-        if escolhida == Some(t.id) {
-            ui.painter().rect_filled(rect, CornerRadius::same(tema::RAIO_CONTROLE), tema::fundo_escolhido());
-        } else if r.hovered() {
-            ui.painter().rect_filled(rect, CornerRadius::same(tema::RAIO_CONTROLE), p.realce);
-        }
-        linha_compacta(ui.painter(), rect, t, rotulos);
-        if r.on_hover_text(&t.titulo).clicked() {
-            escolher = Some(t.id);
-        }
-    }
-    escolher
-}
-
-/// Uma conversa no painel: a marca, o título e, embaixo, o agente com o
-/// estado (em âmbar quando espera você) e a hora à direita.
-fn linha_compacta(pintor: &egui::Painter, rect: Rect, t: &Tarefa, rotulos: Option<&HashMap<i64, String>>) {
-    let p = cores();
-    let concluida = t.coluna == Coluna::Concluido;
-    let (cor, _, marca) = tema::estado_da_tarefa(t.coluna.chave(), t.erro.is_some(), false);
-    tema::marca(pintor, pos2(rect.left() + 17.0, rect.top() + 16.0), 4.0, cor, marca);
-    let agente = agente_da(t);
-    let (estado, hora) = agente.map(|a| a.estado_curto()).unwrap_or_default();
-    let hora = hora.trim_start_matches([' ', '·']).trim().to_string();
-    let g_hora = pintor.layout_no_wrap(hora, FontId::proportional(10.5), p.suave);
-    let largura_hora = if g_hora.size().x > 0.0 { g_hora.size().x + 6.0 } else { 0.0 };
-    let x = rect.left() + 30.0;
-    let largura = rect.right() - 8.0 - x;
-    let espera = t.motivo.is_some() && !concluida;
-    let fonte = if espera { forte(12.5) } else { FontId::proportional(12.5) };
-    let cor_titulo = if concluida { p.suave } else { p.texto };
-    texto_cortado(pintor, pos2(x, rect.top() + 16.0), &t.titulo, fonte, cor_titulo, largura);
-    let mut partes: Vec<String> = Vec::new();
-    if let Some(nome) = rotulos.and_then(|r| r.get(&t.projeto_id)) {
-        partes.push(nome.clone());
-    }
-    if let Some(a) = agente {
-        partes.push(format!("{} · {}", a.nome(), estado.to_lowercase()));
-    }
-    let cor_sub = if espera { p.alerta } else { p.suave };
-    texto_cortado(pintor, pos2(x, rect.top() + 33.0), &partes.join(" · "), FontId::proportional(11.0), cor_sub, largura - largura_hora);
-    if largura_hora > 0.0 {
-        pintor.galley(pos2(rect.right() - 8.0 - g_hora.size().x, rect.top() + 33.0 - g_hora.size().y / 2.0), g_hora, p.suave);
     }
 }
 

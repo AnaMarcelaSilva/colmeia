@@ -3594,9 +3594,7 @@ impl eframe::App for Colmeia {
                     let area = ui.available_rect_before_wrap();
                     let pode = self.pode_mudar();
                     let altura_caixa = self.compositor.altura();
-                    // Com o painel da barra lateral aberto, a lista das conversas é a dele.
-                    let com_lista = !self.lateral.painel_visivel(ui.ctx());
-                    let saida = self.conversas.mostrar(ui, area, &self.modelo.tarefas, &no_escopo, rotulos.as_ref(), pode, altura_caixa, agora, com_lista);
+                    let saida = self.conversas.mostrar(ui, area, &self.modelo.tarefas, &no_escopo, rotulos.as_ref(), pode, altura_caixa, agora, true);
                     acoes_conversas = saida.acoes;
                     // A caixa de mensagem é a do painel da tarefa, no lugar que a aba deu.
                     if let Some(caixa) = saida.caixa

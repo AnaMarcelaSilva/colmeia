@@ -1,19 +1,17 @@
 //! A barra lateral: o trilho com os workspaces em quadrados e, ao lado, o
 //! painel do workspace aberto, encaixado no cartão do conteúdo (ele é a
 //! parte esquerda do cartão, com um fio entre os dois), com os projetos (uma linha fechado,
-//! um cartão aberto, com as tarefas em andamento e as bolinhas dos agentes)
-//! e, abaixo deles, as conversas do workspace (as tarefas com agente);
+//! um cartão aberto, com as tarefas em andamento e as bolinhas dos agentes);
 //! no pé dele, a abelha e o uso. A barra
 //! só mostra e pede: o que é clicado volta como `Acao` para a tela principal.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use eframe::egui::{self, Align, Color32, CornerRadius, FontId, Id, Layout, Rect, RectAlign, Response, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
 
 use crate::Escopo;
 use crate::abelha::{self, Abelha};
 use crate::api;
-use crate::conversas;
 use crate::dados::{AgenteTela, Coluna, Projeto, Tarefa};
 use crate::tema::{self, EstadoVisual, Icone, cores};
 
@@ -257,8 +255,6 @@ pub struct Lateral {
     uso_de: Option<(i64, u64, i64)>,
     /// A largura do painel que você escolheu arrastando a borda.
     largura_painel: f32,
-    /// O que você digitou na busca das conversas do painel.
-    busca_conversas: String,
 }
 
 impl Default for Lateral {
@@ -274,7 +270,6 @@ impl Default for Lateral {
             uso: Uso::default(),
             uso_de: None,
             largura_painel: ler_largura().unwrap_or(PAINEL),
-            busca_conversas: String::new(),
         }
     }
 }
@@ -915,8 +910,7 @@ impl Lateral {
             ui.add_space(6.0);
         }
         // Barra de rolagem sólida e fina: aparece sempre que há mais embaixo
-        // e não cobre as contagens à direita. Uma rolagem só para os
-        // projetos e as conversas.
+        // e não cobre as contagens à direita.
         ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
         ui.spacing_mut().scroll.bar_width = 6.0;
         egui::ScrollArea::vertical().id_salt("painel-arvore").auto_shrink([false, true]).show(ui, |ui| {
@@ -931,35 +925,7 @@ impl Lateral {
             if !v.demo && v.pode && item(ui, "+ Novo projeto", None, false).clicked() {
                 saida.acoes.push(Acao::NovoProjeto((grupo.id != 0).then_some(grupo.id)));
             }
-            self.conversas(ui, grupo, v, saida);
         });
-    }
-
-    /// As conversas do workspace, abaixo dos projetos: o título da seção
-    /// abre a tela delas, cada linha abre a conversa daquela tarefa.
-    fn conversas(&mut self, ui: &mut Ui, grupo: &Grupo, v: &Vista, saida: &mut Saida) {
-        let projetos: HashSet<i64> = grupo.projetos.iter().map(|p| p.id).collect();
-        if v.demo || !v.tarefas.iter().any(|t| projetos.contains(&t.projeto_id) && !t.agentes.is_empty()) {
-            return;
-        }
-        ui.add_space(10.0);
-        let na_tela = matches!(v.lugar, Lugar::Conversas(_));
-        let (rect, resposta) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
-        let resposta = resposta.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("A tela das conversas com os agentes");
-        let cor = tema::cor_animada(ui, resposta.id.with("cor"), na_tela || resposta.hovered(), cores().suave, cores().texto);
-        ui.painter().text(rect.left_center() + vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, "CONVERSAS", tema::fonte_secao(), cor);
-        if resposta.clicked() {
-            saida.acoes.push(Acao::Conversas(None));
-        }
-        let escolhida = match v.lugar {
-            Lugar::Conversas(id) => id,
-            _ => None,
-        };
-        let rotulos: Option<HashMap<i64, String>> =
-            (grupo.projetos.len() > 1).then(|| grupo.projetos.iter().map(|p| (p.id, p.nome.clone())).collect());
-        if let Some(id) = conversas::lista_no_painel(ui, v.tarefas, &projetos, escolhida, &mut self.busca_conversas, rotulos.as_ref()) {
-            saida.acoes.push(Acao::Conversas(Some(id)));
-        }
     }
 
     fn ramo_do_projeto(&mut self, ui: &mut Ui, projeto: &Projeto, v: &Vista, saida: &mut Saida) {
