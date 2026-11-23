@@ -10,7 +10,8 @@ use eframe::egui;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
 
-use crate::{api, registro, tema};
+use crate::dados::{AgenteTela, Coluna, EstadoAgente, Tarefa};
+use crate::{api, arquivos, compositor, conversas, registro, tema};
 
 /// Um slide da daily com a montagem pronta.
 #[allow(clippy::too_many_arguments)]
@@ -231,4 +232,153 @@ fn sprint_leitor() {
         r.mostrar(ui, registro::Aba::Sprint, 1, api::Recorte::Perfil, &[], &[], &HashSet::new());
     });
     foto(&mut h, "sprint-leitor");
+}
+
+/// Uma tarefa fictícia para a lista das conversas.
+fn tarefa_ficticia(id: i64, titulo: &str, projeto: i64, coluna: Coluna, agente: Option<(bool, EstadoAgente, &str)>) -> Tarefa {
+    let agentes = agente
+        .map(|(ativo, estado, motivo)| AgenteTela {
+            id: id * 10,
+            ferramenta: "claude".into(),
+            papel: "dev".into(),
+            ativo,
+            estado,
+            motivo: motivo.into(),
+            desde: "14:32".into(),
+            desde_em: String::new(),
+            fim: None,
+            erro_visto: false,
+        })
+        .into_iter()
+        .collect();
+    let mut t = Tarefa {
+        id,
+        projeto_id: projeto,
+        projeto: if projeto == 1 { "loja-web".into() } else { "api-pedidos".into() },
+        titulo: titulo.into(),
+        coluna,
+        coluna_auto: false,
+        concluida_dia: String::new(),
+        branch: format!("feat/tarefa-{id}"),
+        pasta: "/home/ana/projetos/loja-web".into(),
+        em_copia: false,
+        agentes,
+        motivo: None,
+        motivo_desde: String::new(),
+        motivo_acao: String::new(),
+        erro: None,
+        erro_visto: false,
+    };
+    t.derivar();
+    t
+}
+
+/// As tarefas fictícias das conversas: duas esperam você, uma com agente
+/// rodando, duas paradas e duas concluídas, em dois projetos.
+fn tarefas_ficticias() -> Vec<Tarefa> {
+    vec![
+        tarefa_ficticia(61, "Cadastro de endereço com CEP", 1, Coluna::Trabalhando, Some((true, EstadoAgente::Aguardando, "aprovacao"))),
+        tarefa_ficticia(62, "Corrigir desconto do cupom", 1, Coluna::Trabalhando, Some((true, EstadoAgente::Trabalhando, ""))),
+        tarefa_ficticia(63, "Paginação na lista de pedidos", 2, Coluna::AguardandoVoce, Some((true, EstadoAgente::Aguardando, "prompt"))),
+        tarefa_ficticia(64, "Webhook de pagamento aprovado", 2, Coluna::Revisao, Some((false, EstadoAgente::Ocioso, ""))),
+        tarefa_ficticia(65, "Ícones da vitrine", 1, Coluna::Backlog, None),
+        tarefa_ficticia(66, "Tabela de frete no banco", 2, Coluna::Concluido, Some((false, EstadoAgente::Ocioso, ""))),
+        tarefa_ficticia(67, "Resumo de canais e select", 1, Coluna::Concluido, None),
+    ]
+}
+
+/// As linhas do terminal de um Claude Code numa conversa curta, com uma
+/// pergunta aberta no fim.
+fn linhas_ficticias() -> Vec<String> {
+    [
+        "> Corrija o desconto do cupom: o total fica negativo quando o cupom vale mais que a compra",
+        "",
+        "⏺ Vou olhar como o desconto é aplicado antes de mudar.",
+        "",
+        "⏺ Read(src/carrinho/desconto.ts)",
+        "  ⎿ Read 64 lines",
+        "⏺ Grep(\"aplicarCupom\")",
+        "  ⎿ 3 matches",
+        "",
+        "⏺ Achei. O `aplicarCupom` subtrai o valor do cupom sem limite, então um cupom de R$ 50 numa compra de R$ 30 deixa o total em −20.",
+        "",
+        "  O que vou fazer",
+        "  - limitar o desconto ao subtotal em `aplicarCupom`",
+        "  - cobrir o caso no teste `desconto.test.ts`",
+        "  - avisar na tela quando o cupom sobra",
+        "",
+        "  │ Caso │ Antes │ Depois │",
+        "  ├",
+        "  │ cupom R$ 50 em R$ 30 │ −20 │ 0 │",
+        "  │ cupom R$ 10 em R$ 30 │ 20 │ 20 │",
+        "",
+        "⏺ Edit(src/carrinho/desconto.ts)",
+        "  ⎿ Updated src/carrinho/desconto.ts with 4 additions and 1 removal",
+        "",
+        "╭──────────────────────────────────────────────╮",
+        "│ Bash command                                  │",
+        "│ npm test -- desconto                          │",
+        "│ Do you want to proceed?                       │",
+        "│ ❯ 1. Yes                                      │",
+        "│   2. Yes, and don't ask again this session    │",
+        "│   3. No, and tell Claude what to do differently │",
+        "╰──────────────────────────────────────────────╯",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect()
+}
+
+#[test]
+fn conversas_lista_e_conversa() {
+    let tarefas = tarefas_ficticias();
+    let no_escopo: HashSet<i64> = [1, 2].into_iter().collect();
+    let rotulos: std::collections::HashMap<i64, String> = [(1, "loja-web".to_string()), (2, "api-pedidos".to_string())].into_iter().collect();
+    let mut c = conversas::Conversas::de_teste(62, 620, linhas_ficticias(), true);
+    let mut caixa = compositor::Compositor::default();
+    let mut h = harness(1600.0, 900.0, move |ui| {
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
+        let area = ui.max_rect().shrink(20.0);
+        let saida = c.mostrar(ui, area, &tarefas, &no_escopo, Some(&rotulos), true, caixa.altura(), 0.0);
+        if let Some(cx) = saida.caixa
+            && let Some(t) = tarefas.iter().find(|t| t.id == cx.tarefa)
+        {
+            caixa.mostrar(ui, cx.rect, &t.agentes, cx.foco, cx.tarefa, true, None);
+        }
+    });
+    foto(&mut h, "conversas");
+}
+
+#[test]
+fn conversas_sem_agente() {
+    let tarefas = tarefas_ficticias();
+    let no_escopo: HashSet<i64> = [1, 2].into_iter().collect();
+    let mut c = conversas::Conversas::de_teste(65, 0, Vec::new(), false);
+    let mut h = harness(1600.0, 900.0, move |ui| {
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
+        let area = ui.max_rect().shrink(20.0);
+        c.mostrar(ui, area, &tarefas, &no_escopo, None, true, 78.0, 0.0);
+    });
+    foto(&mut h, "conversas-sem-agente");
+}
+
+#[test]
+fn tarefa_arquivos_comeco() {
+    let entrada = |nome: &str, pasta: bool, bytes: u64| api::Entrada { nome: nome.into(), pasta, link: false, ignorada: false, bytes, sensivel: false };
+    let raiz = api::ListaArquivos {
+        entradas: vec![entrada("src", true, 0), entrada("tests", true, 0), entrada("package.json", false, 812), entrada("README.md", false, 1930)],
+        mais: false,
+    };
+    let mudanca = |caminho: &str, estado: &str, mais: usize, menos: usize| api::Mudanca { caminho: caminho.into(), estado: estado.into(), mais, menos, binario: false };
+    let mudancas = api::Mudancas {
+        base: "main".into(),
+        arquivos: vec![mudanca("src/carrinho/desconto.ts", "M", 4, 1), mudanca("src/carrinho/desconto.test.ts", "M", 18, 0), mudanca("src/telas/Cupom.tsx", "A", 40, 0)],
+        mais: false,
+    };
+    let mut aba = arquivos::AbaArquivos::de_teste(62, raiz, mudancas);
+    let mut h = harness(1600.0, 900.0, move |ui| {
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
+        aba.mostrar(ui, ui.max_rect().shrink(20.0), "/home/ana/projetos/loja-web", None);
+    });
+    foto(&mut h, "tarefa-arquivos-comeco");
 }

@@ -7,6 +7,7 @@
 use std::io;
 use std::path::PathBuf;
 
+pub mod conversa;
 pub mod voz;
 
 const NOME_SOCKET: &str = "nucleo.sock";

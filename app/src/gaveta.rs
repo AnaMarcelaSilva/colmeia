@@ -111,6 +111,23 @@ impl Arvore {
         a
     }
 
+    /// A árvore com a raiz já lida, para as fotos (nada é pedido ao núcleo).
+    #[cfg(test)]
+    pub fn de_teste(tarefa: i64, raiz: api::ListaArquivos) -> Arvore {
+        let mut a = Arvore {
+            tarefa,
+            pastas: HashMap::new(),
+            abertas: HashSet::new(),
+            cursor: None,
+            previa: None,
+            ler_markdown: true,
+            focar: false,
+            canal: mpsc::channel(),
+        };
+        a.pastas.insert(String::new(), EstadoPasta::Pronta(raiz));
+        a
+    }
+
     fn pedir_pasta(&mut self, ctx: &egui::Context, caminho: String) {
         self.pastas.insert(caminho.clone(), EstadoPasta::Carregando);
         let tarefa = self.tarefa;

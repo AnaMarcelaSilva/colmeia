@@ -342,10 +342,11 @@ impl Lateral {
         self.aberto && !self.vazio
     }
 
-    /// A largura de agora: o painel entra e sai aos poucos.
+    /// A largura de agora: o painel entra e sai aos poucos. O cartão
+    /// principal e, aberto, o painel flutuam com o mesmo vão do trilho.
     pub fn largura(&self, ctx: &egui::Context) -> f32 {
         let janela = ctx.content_rect().width();
-        TRILHO + self.abertura(ctx) * (largura_que_cabe(self.largura_painel, janela) + VAO)
+        TRILHO + VAO + self.abertura(ctx) * (largura_que_cabe(self.largura_painel, janela) + VAO)
     }
 
     /// O painel aparece, ainda que só em parte (abrindo ou recolhendo).
@@ -712,8 +713,8 @@ impl Lateral {
     fn painel(&mut self, ui: &mut Ui, area: Rect, grupo: Option<&Grupo>, abelha: &mut Abelha, v: &Vista, saida: &mut Saida) {
         let p = cores();
         let t = self.abertura(ui.ctx());
-        // Recolhendo, o painel escorrega 12 px para baixo do trilho e some.
-        let x = area.left() + TRILHO - (1.0 - t) * 12.0;
+        // Recolhendo, o painel escorrega para baixo do trilho e some.
+        let x = area.left() + TRILHO + VAO - (1.0 - t) * (12.0 + VAO);
         let largura = largura_que_cabe(self.largura_painel, ui.ctx().content_rect().width());
         let rect = Rect::from_min_max(pos2(x, area.top() + tema::MARGEM_MOLDURA), pos2(x + largura, area.bottom() - tema::MARGEM_MOLDURA));
         self.borda_de_arrastar(ui, rect, t);
@@ -892,7 +893,7 @@ impl Lateral {
             ui.add_space(6.0);
         }
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-        ui.painter().text(r.left_center() + vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, "PROJETOS E O QUE ESTÁ RODANDO", tema::forte(10.5), p.suave);
+        ui.painter().text(r.left_center() + vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, "PROJETOS E O QUE ESTÁ RODANDO", tema::fonte_secao(), p.suave);
 
         // Barra de rolagem sólida e fina: aparece sempre que há mais embaixo
         // e não cobre as contagens à direita.
@@ -1317,10 +1318,11 @@ fn item(ui: &mut Ui, texto: &str, icone: Option<Icone>, ativo: bool) -> Response
     let resposta = resposta.on_hover_cursor(egui::CursorIcon::PointingHand);
     fundo_do_item(ui, &resposta, rect, ativo, resposta.hovered());
     let cor = tema::cor_animada(ui, resposta.id.with("cor"), ativo || resposta.hovered(), p.suave, p.texto);
+    // O ícone fica no fio da árvore e o texto na coluna dos nomes dos projetos.
     let x = match icone {
         Some(i) => {
-            tema::desenhar_icone(ui.painter(), rect.left_center() + vec2(19.0, 0.0), i, cor);
-            36.0
+            tema::desenhar_icone(ui.painter(), rect.left_center() + vec2(X_FIO, 0.0), i, cor);
+            X_NOME
         }
         None => 10.0,
     };

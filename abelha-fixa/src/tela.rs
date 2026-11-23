@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 
-use crate::conversa::{self, Bloco, Ferramenta};
+use canal::conversa::{self, Bloco, Ferramenta};
 use crate::resumo::{Aviso, Contagem, Escolha, Tipo};
 
 /// As cores da abelha, escolhidas por ela mesma (independente do tema da

@@ -2271,6 +2271,26 @@ pub fn criar_agente(tarefa: i64, ferramenta: &str, papel: &str, sessao: &str) ->
     chamar("POST", &format!("/v1/tarefas/{tarefa}/agentes"), Some(corpo))
 }
 
+/// As últimas linhas do terminal de um agente, como texto, e o estado dele.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct TextoAgente {
+    #[serde(default)]
+    pub linhas: Vec<String>,
+    #[serde(default)]
+    pub rodando: bool,
+}
+
+/// As últimas `linhas` do terminal do agente (o núcleo guarda até 200).
+pub fn texto_do_agente(agente: i64, linhas: usize) -> Result<TextoAgente, String> {
+    chamar("GET", &format!("/v1/agentes/{agente}/texto?linhas={linhas}"), None)
+}
+
+/// Escreve no terminal do agente: com `enter`, uma mensagem; sem, só as
+/// teclas (um "1" escolhe a opção 1).
+pub fn entrada_do_agente(agente: i64, texto: &str, enter: bool) -> Result<(), String> {
+    chamar::<serde_json::Value>("POST", &format!("/v1/agentes/{agente}/entrada"), Some(json!({ "texto": texto, "enter": enter }))).map(|_| ())
+}
+
 pub fn iniciar_agente(agente: i64) -> Result<Agente, String> {
     chamar("POST", &format!("/v1/agentes/{agente}/iniciar"), Some(tamanho()))
 }

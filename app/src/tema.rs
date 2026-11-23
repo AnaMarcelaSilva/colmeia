@@ -998,6 +998,12 @@ pub fn fonte_etiqueta() -> FontId {
     forte(11.5)
 }
 
+/// Fonte dos títulos de seção em caixa alta ("PROJETOS E O QUE ESTÁ
+/// RODANDO", "ESPERAM VOCÊ", "MUDOU NESTA BRANCH"), em suave.
+pub fn fonte_secao() -> FontId {
+    forte(10.5)
+}
+
 /// Rótulo da pílula de cada coluna, no feminino de "tarefa": o mesmo no
 /// cabeçalho da tarefa, na linha do tempo, na Daily, na Sprint e no slide
 /// (o nome da coluna no quadro continua "Revisão", "Concluído").
@@ -1112,6 +1118,8 @@ pub enum Icone {
     Ciclo,
     Apresentar,
     Calendario,
+    // A aba Conversas da tela principal.
+    Conversa,
     // As abas da tarefa.
     Terminal,
     Pasta,
@@ -1430,6 +1438,15 @@ pub fn desenhar_icone(pintor: &egui::Painter, c: Pos2, icone: Icone, cor: Color3
             pintor.line_segment([r.left_top() + vec2(0.0, 4.0), r.right_top() + vec2(0.0, 4.0)], traco);
             pintor.line_segment([r.left_top() + vec2(4.0, -2.0), r.left_top() + vec2(4.0, 1.5)], traco);
             pintor.line_segment([r.right_top() + vec2(-4.0, -2.0), r.right_top() + vec2(-4.0, 1.5)], traco);
+        }
+        Icone::Conversa => {
+            // Balão de fala: a caixa arredondada com o rabinho embaixo à
+            // esquerda e duas linhas de texto.
+            let r = Rect::from_center_size(c + vec2(0.0, -1.5), vec2(15.0, 11.0));
+            pintor.rect_stroke(r, CornerRadius::same(3), traco, egui::StrokeKind::Middle);
+            pintor.add(Shape::line(vec![r.left_bottom() + vec2(3.0, 0.0), r.left_bottom() + vec2(3.0, 4.0), r.left_bottom() + vec2(7.5, 0.0)], traco));
+            pintor.line_segment([r.left_top() + vec2(4.0, 4.0), r.right_top() + vec2(-4.0, 4.0)], traco);
+            pintor.line_segment([r.left_top() + vec2(4.0, 7.0), r.right_top() + vec2(-6.5, 7.0)], traco);
         }
         Icone::Terminal => {
             let r = caixa(15.0, 12.0);

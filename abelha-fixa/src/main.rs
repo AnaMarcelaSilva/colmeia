@@ -15,7 +15,7 @@
 //! abelha na área de trabalho").
 
 mod atalho;
-mod conversa;
+use canal::conversa;
 mod fixar;
 mod ligacao;
 mod posicao;

@@ -4,6 +4,10 @@
 //! texto no código (Ctrl+Shift+F), com a linha e o trecho. Para editar, o
 //! botão abre no editor (IntelliJ), na linha.
 //!
+//! Sem arquivo aberto, o meio é o começo: as três buscas com as teclas, os
+//! arquivos abertos há pouco nesta tarefa (ou, antes de abrir algum, os que
+//! mudaram nesta branch) e, no pé, as teclas da árvore.
+//!
 //! A busca, o diff e o que mudou vêm prontos do núcleo, que confina tudo à
 //! pasta da tarefa e corta os resultados. Nada roda por tempo: cada pedido
 //! sai de uma ação (digitar, Enter, abrir a aba) numa thread.
@@ -21,6 +25,9 @@ use crate::tema::{self, cores, forte};
 const LINHA: f32 = 26.0;
 const LINHA_ACHADO: f32 = 22.0;
 const LINHA_DIFF: f32 = 18.0;
+/// Quantos arquivos abertos há pouco a aba lembra (por tarefa, enquanto a
+/// Colmeia está aberta).
+const RECENTES: usize = 6;
 
 enum Estado<T> {
     Nada,
@@ -69,6 +76,10 @@ pub struct AbaArquivos {
     /// Depois de enviar, a página de abrir o PR, para abrir no navegador.
     abrir_depois: Option<String>,
     erro_envio: Option<String>,
+    /// Os arquivos abertos nesta tarefa, do último para o primeiro.
+    recentes: Vec<String>,
+    /// O que estava aberto no quadro anterior, para notar a troca.
+    ultimo_aberto: Option<String>,
     canal: (Sender<Resposta>, Receiver<Resposta>),
 }
 
@@ -94,11 +105,42 @@ impl AbaArquivos {
             enviando: false,
             abrir_depois: None,
             erro_envio: None,
+            recentes: Vec::new(),
+            ultimo_aberto: None,
             canal: mpsc::channel(),
         };
         a.pedir_mudancas(ctx);
         a.pedir_github(ctx);
         a
+    }
+
+    /// A aba com a árvore e o que mudou já lidos, para as fotos.
+    #[cfg(test)]
+    pub fn de_teste(tarefa: i64, raiz: api::ListaArquivos, mudancas: api::Mudancas) -> AbaArquivos {
+        AbaArquivos {
+            tarefa,
+            arvore: gaveta::Arvore::de_teste(tarefa, raiz),
+            nome: String::new(),
+            nomes: Estado::Nada,
+            texto: String::new(),
+            maiusculas: false,
+            texto_pedido: String::new(),
+            achados: Estado::Nada,
+            mudadas: mudancas.arquivos.iter().map(|a| (a.caminho.clone(), a.clone())).collect(),
+            mudancas: Estado::Pronto(mudancas),
+            so_mudou: false,
+            ver_diff: false,
+            diff: None,
+            focar_nome: false,
+            focar_texto: false,
+            github: Estado::Nada,
+            enviando: false,
+            abrir_depois: None,
+            erro_envio: None,
+            recentes: Vec::new(),
+            ultimo_aberto: None,
+            canal: mpsc::channel(),
+        }
     }
 
     /// Ao voltar para a aba: o agente pode ter mudado arquivos desde a última vez.
@@ -262,6 +304,21 @@ impl AbaArquivos {
         }
     }
 
+    /// O arquivo que acabou de abrir (pela árvore, pelas buscas ou pelo
+    /// começo) vai para o alto dos abertos há pouco.
+    fn lembrar_aberto(&mut self) {
+        let aberto = self.arvore.aberto().map(str::to_string);
+        if aberto == self.ultimo_aberto {
+            return;
+        }
+        if let Some(c) = &aberto {
+            self.recentes.retain(|r| r != c);
+            self.recentes.insert(0, c.clone());
+            self.recentes.truncate(RECENTES);
+        }
+        self.ultimo_aberto = aberto;
+    }
+
     /// Abre um arquivo no meio: no diff, se `diff`, ou no texto (na linha).
     fn abrir(&mut self, ctx: &egui::Context, caminho: &str, linha: Option<usize>, diff: bool) {
         self.arvore.abrir_na_linha(ctx, caminho, linha, false);
@@ -274,6 +331,7 @@ impl AbaArquivos {
     /// Desenha a aba em `area`. `editor`: o nome do editor, se houver.
     pub fn mostrar(&mut self, ui: &mut egui::Ui, area: Rect, pasta: &str, editor: Option<&str>) -> Option<PedidoGaveta> {
         self.receber();
+        self.lembrar_aberto();
         let lado = (area.width() * 0.24).clamp(240.0, 320.0);
         let vao = 12.0;
         let esquerda = Rect::from_min_size(area.min, vec2(lado, area.height()));
@@ -282,7 +340,7 @@ impl AbaArquivos {
         let mut pedido = None;
         for (coluna, f) in [(esquerda, 0), (meio, 1), (direita, 2)] {
             painel(ui, coluna);
-            let mut filho = ui.new_child(egui::UiBuilder::new().max_rect(coluna.shrink(10.0)).layout(egui::Layout::top_down(egui::Align::Min)));
+            let mut filho = ui.new_child(egui::UiBuilder::new().max_rect(coluna.shrink(12.0)).layout(egui::Layout::top_down(egui::Align::Min)));
             filho.set_clip_rect(coluna.shrink(2.0));
             let pg = match f {
                 0 => self.coluna_esquerda(&mut filho, pasta),
@@ -604,10 +662,7 @@ impl AbaArquivos {
         let p = cores();
         let ctx = ui.ctx().clone();
         let Some(caminho) = self.arvore.aberto().map(str::to_string) else {
-            let texto = "Escolha um arquivo na árvore, busque pelo nome (Ctrl+P) ou por um texto do código (Ctrl+Shift+F).\nAqui é só leitura: para editar, abra no editor.";
-            let r = ui.max_rect();
-            let g = ui.painter().layout(texto.into(), FontId::proportional(13.5), p.suave, (r.width() - 40.0).min(420.0));
-            ui.painter().galley(r.center() - g.size() / 2.0, g, p.suave);
+            self.comeco(ui);
             return None;
         };
         // A troca entre o arquivo e o diff, com o selo de só leitura.
@@ -646,6 +701,135 @@ impl AbaArquivos {
             return self.diff(ui, &caminho, editor);
         }
         self.arvore.mostrar_previa(ui, editor)
+    }
+
+    /// O meio sem arquivo aberto. No centro, um bloco com as três buscas
+    /// (cada uma com a tecla) e uma lista curta: os abertos há pouco nesta
+    /// tarefa ou, antes de abrir algum, os que mudaram nesta branch. No pé,
+    /// as teclas da árvore.
+    fn comeco(&mut self, ui: &mut egui::Ui) {
+        let p = cores();
+        let ctx = ui.ctx().clone();
+        let area = ui.max_rect();
+        let largura = (area.width() - 48.0).clamp(220.0, 440.0);
+        let mudou = self.quantas_mudaram();
+        // A lista: (caminho, a marca do que mudou).
+        let (titulo_lista, lista): (&str, Vec<(String, Option<String>)>) = if self.recentes.is_empty() {
+            let mudadas = match &self.mudancas {
+                Estado::Pronto(m) => m.arquivos.iter().take(RECENTES).map(|a| (a.caminho.clone(), Some(a.estado.clone()))).collect(),
+                _ => Vec::new(),
+            };
+            ("Mudou nesta branch", mudadas)
+        } else {
+            let lista = self.recentes.iter().map(|c| (c.clone(), self.mudadas.get(c).map(|m| m.estado.clone()))).collect();
+            ("Abertos há pouco", lista)
+        };
+        const ACAO: f32 = 30.0;
+        const ITEM: f32 = 38.0;
+        let altura_lista = if lista.is_empty() { 0.0 } else { 22.0 + 18.0 + lista.len() as f32 * ITEM };
+        let altura = 22.0 + 20.0 + 14.0 + 3.0 * ACAO + altura_lista;
+        let topo = (area.center().y - altura / 2.0).max(area.top() + 8.0);
+        let x = area.center().x - largura / 2.0;
+        let pintor = ui.painter().clone();
+        pintor.text(pos2(x, topo), Align2::LEFT_TOP, "Nenhum arquivo aberto", forte(15.0), p.texto);
+        pintor.text(pos2(x, topo + 22.0), Align2::LEFT_TOP, "Escolha um na árvore ou comece por aqui. Aqui é só leitura.", FontId::proportional(12.5), p.suave);
+        let mut y = topo + 22.0 + 20.0 + 14.0;
+        let n_mudou = match mudou {
+            Some(0) => "nada ainda".to_string(),
+            Some(1) => "1 arquivo".to_string(),
+            Some(n) => format!("{n} arquivos"),
+            None => String::new(),
+        };
+        let acoes: [(&str, &[&str], &str); 3] =
+            [("Buscar arquivo pelo nome", &["Ctrl", "P"], ""), ("Buscar um texto no código", &["Ctrl", "Shift", "F"], ""), ("Ver o que mudou nesta branch", &[], &n_mudou)];
+        let mut escolhida = None;
+        for (i, (texto, teclas, detalhe)) in acoes.iter().enumerate() {
+            let rect = Rect::from_min_size(pos2(x, y), vec2(largura, ACAO));
+            let r = ui.interact(rect, Id::new(("comeco-acao", self.tarefa, i)), Sense::click());
+            if r.hovered() {
+                pintor.rect_filled(rect.expand2(vec2(8.0, 0.0)), CornerRadius::same(tema::RAIO_ETIQUETA), p.realce);
+            }
+            pintor.text(pos2(rect.left(), rect.center().y), Align2::LEFT_CENTER, *texto, FontId::proportional(13.5), p.texto);
+            let mut fim = rect.right();
+            for t in teclas.iter().rev() {
+                fim = tecla_pintada(&pintor, pos2(fim, rect.center().y), t).left() - 6.0;
+            }
+            if !detalhe.is_empty() {
+                pintor.text(pos2(fim, rect.center().y), Align2::RIGHT_CENTER, *detalhe, FontId::proportional(12.5), p.suave);
+            }
+            if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                escolhida = Some(i);
+            }
+            y += ACAO;
+        }
+        match escolhida {
+            Some(0) => self.focar_nome = true,
+            Some(1) => self.focar_texto = true,
+            Some(2) => {
+                self.so_mudou = true;
+                self.nome.clear();
+                self.nomes = Estado::Nada;
+            }
+            _ => {}
+        }
+        let mut abrir = None;
+        if !lista.is_empty() {
+            y += 22.0;
+            pintor.text(pos2(x, y), Align2::LEFT_TOP, titulo_lista.to_uppercase(), tema::fonte_secao(), p.suave);
+            y += 18.0;
+            for (i, (caminho, marca)) in lista.iter().enumerate() {
+                let rect = Rect::from_min_size(pos2(x, y), vec2(largura, ITEM));
+                let r = ui.interact(rect, Id::new(("comeco-item", self.tarefa, i)), Sense::click());
+                if r.hovered() {
+                    pintor.rect_filled(rect.expand2(vec2(8.0, 0.0)), CornerRadius::same(tema::RAIO_ETIQUETA), p.realce);
+                }
+                let (pasta, nome) = caminho.rsplit_once('/').unwrap_or(("", caminho));
+                let fim = rect.right() - if marca.is_some() { 22.0 } else { 0.0 };
+                texto_cortado(&pintor, pos2(rect.left(), rect.top() + 12.0), nome, forte(13.0), p.texto, fim - rect.left());
+                texto_cortado(&pintor, pos2(rect.left(), rect.top() + 27.0), pasta, FontId::proportional(11.5), p.suave, fim - rect.left());
+                if let Some(m) = marca {
+                    pintor.text(pos2(rect.right(), rect.center().y), Align2::RIGHT_CENTER, m, forte(11.5), cor_da_mudanca(m));
+                }
+                if r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(caminho).clicked() {
+                    abrir = Some((caminho.clone(), marca.as_deref() == Some("D")));
+                }
+                y += ITEM;
+            }
+        }
+        if let Some((c, apagada)) = abrir {
+            // Apagado nesta branch: só o diff (não há arquivo para mostrar).
+            self.abrir(&ctx, &c, None, apagada);
+        }
+        // As teclas da árvore, no pé, quando sobra lugar.
+        if area.bottom() - (topo + altura) > 56.0 {
+            let dicas: [(&[&str], &str); 4] = [(&["↑", "↓"], "andam na árvore"), (&["→"], "abre a pasta"), (&["Enter"], "abre"), (&["Esc"], "fecha")];
+            let fonte = FontId::proportional(11.5);
+            let mut larguras = Vec::with_capacity(dicas.len());
+            let mut total = 0.0;
+            for (teclas, texto) in &dicas {
+                let mut l = pintor.layout_no_wrap((*texto).to_string(), fonte.clone(), p.suave).size().x;
+                for t in teclas.iter() {
+                    l += largura_tecla(&pintor, t) + 4.0;
+                }
+                larguras.push(l);
+                total += l;
+            }
+            let vao = 16.0;
+            total += vao * (dicas.len() as f32 - 1.0);
+            if total <= area.width() - 24.0 {
+                let mut x = area.center().x - total / 2.0;
+                let yc = area.bottom() - 22.0;
+                for ((teclas, texto), l) in dicas.iter().zip(larguras) {
+                    let mut xi = x;
+                    for t in teclas.iter() {
+                        let r = tecla_pintada(&pintor, pos2(xi + largura_tecla(&pintor, t), yc), t);
+                        xi = r.right() + 4.0;
+                    }
+                    pintor.text(pos2(xi, yc), Align2::LEFT_CENTER, *texto, fonte.clone(), p.suave);
+                    x += l + vao;
+                }
+            }
+        }
     }
 
     fn diff(&mut self, ui: &mut egui::Ui, caminho: &str, editor: Option<&str>) -> Option<PedidoGaveta> {
@@ -801,10 +985,33 @@ impl AbaArquivos {
     }
 }
 
+/// A fonte de uma tecla desenhada: uma letra sozinha vai na fonte do texto
+/// (o "O" na monoespaçada parece zero), o resto na monoespaçada.
+fn fonte_da_tecla(texto: &str) -> FontId {
+    let letra = texto.chars().count() == 1 && texto.chars().all(char::is_alphabetic);
+    if letra { forte(12.0) } else { FontId::monospace(12.0) }
+}
+
+fn largura_tecla(pintor: &egui::Painter, texto: &str) -> f32 {
+    (pintor.layout_no_wrap(texto.to_owned(), fonte_da_tecla(texto), cores().texto).size().x + 14.0).max(22.0)
+}
+
+/// Uma tecla desenhada pelo pintor (como `tema::tecla`, sem ocupar a `ui`),
+/// com o canto direito em `direita`, centrada na altura. Devolve o retângulo.
+fn tecla_pintada(pintor: &egui::Painter, direita: egui::Pos2, texto: &str) -> Rect {
+    let p = cores();
+    let largura = largura_tecla(pintor, texto);
+    let rect = Rect::from_min_size(pos2(direita.x - largura, direita.y - 10.0), vec2(largura, 20.0));
+    pintor.rect(rect, CornerRadius::same(tema::RAIO_ETIQUETA), p.superficie, Stroke::new(1.0, p.borda), StrokeKind::Inside);
+    let g = pintor.layout_no_wrap(texto.to_owned(), fonte_da_tecla(texto), p.texto);
+    pintor.galley(rect.center() - g.size() / 2.0, g, p.texto);
+    rect
+}
+
 /// O fundo de cada coluna: um painel suave dentro do cartão.
 fn painel(ui: &egui::Ui, r: Rect) {
     let p = cores();
-    ui.painter().rect(r, CornerRadius::same(14), p.superficie, Stroke::new(1.0, p.borda.gamma_multiply(0.7)), StrokeKind::Inside);
+    ui.painter().rect(r, CornerRadius::same(tema::RAIO_SUPERFICIE), p.superficie, Stroke::new(1.0, p.borda.gamma_multiply(0.7)), StrokeKind::Inside);
 }
 
 /// Um aviso curto na coluna (o erro do núcleo em vermelho).

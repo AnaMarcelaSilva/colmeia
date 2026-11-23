@@ -15,6 +15,7 @@ mod arquivos;
 mod banco;
 mod compositor;
 mod conhecimento;
+mod conversas;
 mod dados;
 mod descricao;
 mod dialogos;
@@ -102,6 +103,8 @@ impl Escopo {
 enum Tela {
     Entrada(Box<entrada::Entrada>),
     Quadro,
+    /// As tarefas em lista e a conversa com o agente da escolhida.
+    Conversas,
     /// Histórico, daily ou sprint.
     Registro(registro::Aba),
     /// `foco` é o agente em tempo real (0 quando a tarefa não tem agentes).
@@ -313,6 +316,7 @@ struct Colmeia {
     aba: tarefa::Aba,
     mosaico: bool,
     abas_arquivos: HashMap<i64, arquivos::AbaArquivos>,
+    conversas: conversas::Conversas,
     descricoes: HashMap<i64, descricao::Descricao>,
     /// O agente escreveu a descrição sem você ver (o ponto na aba).
     novidade_na_descricao: HashSet<i64>,
@@ -429,6 +433,7 @@ impl Colmeia {
             aba: tarefa::Aba::Terminal,
             mosaico: false,
             abas_arquivos: HashMap::new(),
+            conversas: conversas::Conversas::default(),
             descricoes: HashMap::new(),
             novidade_na_descricao: HashSet::new(),
             lousas: HashMap::new(),
@@ -1027,7 +1032,12 @@ impl Colmeia {
             }
             t.derivar();
         }
-        self.tela = Tela::Tarefa { id: a.tarefa_id, foco: a.id };
+        // Criado a partir das conversas, a conversa nova aparece ali mesmo.
+        if matches!(self.tela, Tela::Conversas) {
+            self.conversas.escolher(a.tarefa_id);
+        } else {
+            self.tela = Tela::Tarefa { id: a.tarefa_id, foco: a.id };
+        }
     }
 
     fn iniciar_agente(&mut self, id: i64, ctx: &egui::Context, agora: f64) {
@@ -1619,15 +1629,17 @@ impl Colmeia {
         ui.horizontal(|ui| {
             ui.set_height(40.0);
             if !self.demo {
-                let atual = match aba {
-                    None => 0,
-                    Some(registro::Aba::Historico) => 1,
-                    Some(registro::Aba::Daily) => 2,
-                    Some(registro::Aba::Sprint) => 3,
+                let atual = match self.tela {
+                    Tela::Conversas => 1,
+                    Tela::Registro(registro::Aba::Historico) => 2,
+                    Tela::Registro(registro::Aba::Daily) => 3,
+                    Tela::Registro(registro::Aba::Sprint) => 4,
+                    _ => 0,
                 };
                 // O número do Quadro é o que espera você, em âmbar.
                 let abas = [
                     tema::Aba { icone: tema::Icone::Grade, nome: "Quadro", numero: (resumo.espera > 0).then_some((resumo.espera, true)), ponto: None },
+                    tema::Aba { icone: tema::Icone::Conversa, nome: "Conversas", numero: None, ponto: None },
                     tema::Aba { icone: tema::Icone::Relogio, nome: "Histórico", numero: None, ponto: None },
                     tema::Aba { icone: tema::Icone::Apresentar, nome: "Daily", numero: None, ponto: None },
                     tema::Aba { icone: tema::Icone::Calendario, nome: "Sprint", numero: None, ponto: None },
@@ -1636,16 +1648,17 @@ impl Colmeia {
                 let largura_antes = ui.cursor().min.x;
                 if let Some(i) = tema::abas(ui, &abas, atual, direita) {
                     self.tela = match i {
-                        1 => Tela::Registro(registro::Aba::Historico),
-                        2 => Tela::Registro(registro::Aba::Daily),
-                        3 => Tela::Registro(registro::Aba::Sprint),
+                        1 => Tela::Conversas,
+                        2 => Tela::Registro(registro::Aba::Historico),
+                        3 => Tela::Registro(registro::Aba::Daily),
+                        4 => Tela::Registro(registro::Aba::Sprint),
                         _ => Tela::Quadro,
                     };
                 }
                 // Dica sobre a troca inteira.
                 let area = egui::Rect::from_min_max(egui::pos2(largura_antes, ui.min_rect().top()), ui.min_rect().max);
                 ui.interact(area, ui.id().with("dica-troca"), egui::Sense::hover())
-                    .on_hover_text("Quadro, histórico (Ctrl+Shift+L), daily (Ctrl+Shift+D) e sprint");
+                    .on_hover_text("Quadro, conversas, histórico (Ctrl+Shift+L), daily (Ctrl+Shift+D) e sprint");
                 ui.add_space(12.0);
                 if let Some(aba) = aba {
                     // O grupo da direita é medido antes: o chip "Ver" fica com o
@@ -2191,7 +2204,7 @@ impl Colmeia {
             Tela::Conhecimento(ws) => lateral::Lugar::Conhecimento(ws),
             Tela::Rotinas(ws) => lateral::Lugar::Rotinas(ws),
             Tela::Banco => lateral::Lugar::Banco,
-            Tela::Quadro | Tela::Registro(_) | Tela::Entrada(_) => lateral::Lugar::Quadro,
+            Tela::Quadro | Tela::Conversas | Tela::Registro(_) | Tela::Entrada(_) => lateral::Lugar::Quadro,
         };
         let vista = lateral::Vista {
             projetos: &self.modelo.projetos,
@@ -3506,6 +3519,7 @@ impl eframe::App for Colmeia {
         let mut acoes_linha = Vec::new();
         let mut acoes_lousa = None;
         let mut acoes_banco = Vec::new();
+        let mut acoes_conversas = Vec::new();
         egui::CentralPanel::default().frame(egui::Frame::new().inner_margin(egui::Margin { left: 20, right: 20 + m, top: 6, bottom: 16 + m })).show(ui, |ui| {
             if !matches!(self.tela, Tela::Tarefa { .. }) {
                 self.tarefa_na_tela = None;
@@ -3529,6 +3543,31 @@ impl eframe::App for Colmeia {
                         hoje: &hoje,
                     };
                     acoes = quadro::mostrar(ui, &mut self.quadro, &mut self.modelo.tarefas, &vista);
+                }
+                Tela::Conversas => {
+                    self.barra(ui, agora, resumo);
+                    ui.add_space(4.0);
+                    let rotulos = self.escopo.projeto().is_none().then(|| rotulos_de_projeto(&self.modelo.projetos, &no_escopo));
+                    let area = ui.available_rect_before_wrap();
+                    let pode = self.pode_mudar();
+                    let altura_caixa = self.compositor.altura();
+                    let saida = self.conversas.mostrar(ui, area, &self.modelo.tarefas, &no_escopo, rotulos.as_ref(), pode, altura_caixa, agora);
+                    acoes_conversas = saida.acoes;
+                    // A caixa de mensagem é a do painel da tarefa, no lugar que a aba deu.
+                    if let Some(caixa) = saida.caixa
+                        && let Some(t) = self.modelo.tarefas.iter().find(|t| t.id == caixa.tarefa)
+                    {
+                        let teclado_livre = self.dialogo.is_none() && !self.banco.modal_aberto() && self.apresentacao.is_none() && self.palco.is_none();
+                        let microfone = self.perfil.as_ref().is_some_and(|p| p.ditado).then(|| self.ditado.estado());
+                        if let Some(envio) = self.compositor.mostrar(ui, caixa.rect, &t.agentes, caixa.foco, caixa.tarefa, teclado_livre, microfone) {
+                            for agente in envio.destinos {
+                                self.conversas.enviar(ui.ctx(), agente, envio.texto.clone());
+                            }
+                        }
+                        if std::mem::take(&mut self.compositor.clicou_microfone) {
+                            acoes_conversas.push(conversas::Acao::Microfone(caixa.tarefa));
+                        }
+                    }
                 }
                 Tela::Registro(aba) => {
                     self.barra(ui, agora, resumo);
@@ -3606,6 +3645,15 @@ impl eframe::App for Colmeia {
             }
         });
         let mut respostas = Vec::new();
+        for acao in acoes_conversas {
+            match acao {
+                conversas::Acao::NovaTarefa => self.nova_tarefa(Coluna::Backlog),
+                conversas::Acao::NovoAgente { tarefa, retomar } => self.adicionar_agente(tarefa, retomar),
+                conversas::Acao::Iniciar(agente) => self.iniciar_agente(agente, &ctx, agora),
+                conversas::Acao::AbrirTarefa(tarefa) => self.abrir_tarefa(tarefa, None),
+                conversas::Acao::Microfone(tarefa) => self.alternar_ditado(tarefa, false, &ctx),
+            }
+        }
         for acao in acoes_banco {
             match acao {
                 banco::Acao::AbrirTarefa { tarefa, agente } => self.abrir_tarefa(tarefa, Some(agente)),
