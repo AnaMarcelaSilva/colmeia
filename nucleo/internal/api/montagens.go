@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/claudecode"
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/dados"
@@ -24,7 +25,8 @@ import (
 // Code a montagem com IA depois de um tempo quieto, uma por vez. As lousas
 // da daily de hoje e da sprint atual, quando existem, são redesenhadas com
 // as montagens novas. A tela fica sabendo por "montagem.mudou" e
-// "lousa.mudou".
+// "lousa.mudou". A montagem editada na tela (origem "sua") nada troca
+// sozinho: só o remontar, pedido pela tela, a substitui.
 
 var (
 	// EsperaSimples junta mudanças seguidas antes da montagem simples.
@@ -244,6 +246,10 @@ func (s *Servidor) montarSimples(tarefa int64, redesenhar, avisar bool) (montage
 		return montagem.Montagem{}, err
 	}
 	m := montagem.Simples(e)
+	// A sua fica: só o remontar a troca.
+	if atual, ok, err := s.Banco.MontagemDaTarefa(ctx, tarefa); err == nil && ok && atual.Origem == montagem.OrigemSua {
+		return montada(atual), nil
+	}
 	// Uma montagem do montador fica até ele montar de novo (ela é melhor e
 	// o montador já está agendado): a simples só a troca com o montador
 	// desligado no perfil.
@@ -294,7 +300,7 @@ func (s *Servidor) montarComIA(tarefa int64) {
 		return
 	}
 	base := montagem.Base(e)
-	if atual, ok, err := s.Banco.MontagemDaTarefa(ctx, tarefa); err == nil && ok && atual.Origem == montagem.OrigemMontador && atual.Base == base {
+	if atual, ok, err := s.Banco.MontagemDaTarefa(ctx, tarefa); err == nil && ok && (atual.Origem == montagem.OrigemSua || atual.Origem == montagem.OrigemMontador && atual.Base == base) {
 		return
 	}
 	m := &s.montagens
@@ -322,6 +328,10 @@ func (s *Servidor) montarComIA(tarefa int64) {
 	resultado, err := montagem.Gerador{Executavel: executavel, Env: env}.Gerar(ctx, e)
 	if err != nil {
 		log.Printf("tarefa %d: o montador não serviu, fica a montagem simples: %v", tarefa, err)
+		return
+	}
+	// Você pode ter editado a montagem enquanto o montador pensava.
+	if atual, ok, err := s.Banco.MontagemDaTarefa(ctx, tarefa); err == nil && ok && atual.Origem == montagem.OrigemSua {
 		return
 	}
 	s.guardarMontagem(ctx, perfil, resultado, true, true)
@@ -488,6 +498,7 @@ func (s *Servidor) precisaRedesenhar(ctx context.Context, l dados.Lousa, deck li
 func (s *Servidor) rotasMontagens(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/tarefas/{id}/montagem", s.lerMontagem)
 	mux.HandleFunc("POST /v1/tarefas/{id}/montagem", s.remontar)
+	mux.HandleFunc("PUT /v1/tarefas/{id}/montagem", s.editarMontagem)
 	mux.HandleFunc("POST /v1/perfis/{id}/daily/lousa", s.abrirLousaDaDaily)
 	mux.HandleFunc("POST /v1/sprints/{id}/lousa", s.abrirLousaDaSprint)
 }
@@ -508,6 +519,7 @@ func (s *Servidor) lerMontagem(w http.ResponseWriter, r *http.Request) {
 
 // remontar refaz a montagem simples agora e responde com ela; com
 // `com_agente`, o montador roda em seguida (a tela recebe montagem.mudou).
+// É o único caminho que troca a montagem editada na tela.
 func (s *Servidor) remontar(w http.ResponseWriter, r *http.Request) {
 	id, err := idDaRota(r)
 	if err != nil {
@@ -542,6 +554,80 @@ func (s *Servidor) remontar(w http.ResponseWriter, r *http.Request) {
 		}
 		s.montagens.montador[id] = time.AfterFunc(0, func() { s.montagens.rodar(func() { s.montarComIA(id) }) })
 		s.montagens.mu.Unlock()
+	}
+	responderJSON(w, m)
+}
+
+// Limites da montagem editada na tela.
+const (
+	maxTextoSua   = 4000
+	maxCartoesSua = 30
+)
+
+// editarMontagem: PUT /v1/tarefas/{id}/montagem, a montagem escrita por você
+// na tela. Tópico vazio usa o título da tarefa; cartões sem título, sem
+// texto e sem imagem saem; precisa de um cartão ou de uma frase. Grava com
+// origem "sua", que nada troca sozinho, e responde a montagem gravada.
+func (s *Servidor) editarMontagem(w http.ResponseWriter, r *http.Request) {
+	id, err := idDaRota(r)
+	if err != nil {
+		responderErro(w, err)
+		return
+	}
+	var pedido struct {
+		Topico  string            `json:"topico"`
+		Frase   string            `json:"frase"`
+		Cartoes []montagem.Cartao `json:"cartoes"`
+	}
+	if err := ler(r, &pedido); err != nil {
+		responderErro(w, err)
+		return
+	}
+	e, perfil, err := s.entradaDaTarefa(r.Context(), id)
+	if err != nil {
+		responderErro(w, err)
+		return
+	}
+	m := montagem.Montagem{TarefaID: id, Topico: strings.TrimSpace(pedido.Topico), Frase: strings.TrimSpace(pedido.Frase),
+		Cartoes: []montagem.Cartao{}, Origem: montagem.OrigemSua, Base: montagem.Base(e)}
+	if m.Topico == "" {
+		m.Topico = strings.TrimSpace(e.Titulo)
+	}
+	grande := func(texto string) bool { return utf8.RuneCountInString(texto) > maxTextoSua }
+	if grande(m.Topico) || grande(m.Frase) {
+		responderErro(w, dados.ErrInvalido{Motivo: "o tópico e a frase vão até " + strconv.Itoa(maxTextoSua) + " caracteres"})
+		return
+	}
+	for _, c := range pedido.Cartoes {
+		c.Titulo, c.Texto, c.Legenda = strings.TrimSpace(c.Titulo), strings.TrimSpace(c.Texto), strings.TrimSpace(c.Legenda)
+		if c.Titulo == "" && c.Texto == "" && c.Imagem == 0 {
+			continue
+		}
+		if grande(c.Titulo) || grande(c.Texto) || grande(c.Legenda) {
+			responderErro(w, dados.ErrInvalido{Motivo: "o texto de um cartão vai até " + strconv.Itoa(maxTextoSua) + " caracteres"})
+			return
+		}
+		if c.Imagem != 0 {
+			a, err := s.Banco.Anexo(r.Context(), c.Imagem)
+			if err != nil || a.PerfilID != perfil || a.Removido || a.Tipo != "imagem" {
+				responderErro(w, dados.ErrInvalido{Motivo: "a imagem de um cartão não é um anexo deste perfil"})
+				return
+			}
+		}
+		m.Cartoes = append(m.Cartoes, c)
+	}
+	switch {
+	case len(m.Cartoes) == 0 && m.Frase == "":
+		responderErro(w, dados.ErrInvalido{Motivo: "a montagem precisa de uma frase ou de um cartão"})
+		return
+	case len(m.Cartoes) > maxCartoesSua:
+		responderErro(w, dados.ErrInvalido{Motivo: "a montagem vai até " + strconv.Itoa(maxCartoesSua) + " cartões"})
+		return
+	}
+	m, err = s.guardarMontagem(r.Context(), perfil, m, true, true)
+	if err != nil {
+		responderErro(w, err)
+		return
 	}
 	responderJSON(w, m)
 }

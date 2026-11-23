@@ -1,16 +1,18 @@
-//! A aba Arquivos da tarefa, só leitura: à esquerda a busca por nome
-//! (Ctrl+P) sobre a árvore da pasta ou a lista do que mudou; no meio o
-//! arquivo aberto ou o diff dele contra a branch base; à direita a busca por
-//! texto no código (Ctrl+Shift+F), com a linha e o trecho. Para editar, o
-//! botão abre no editor (IntelliJ), na linha.
+//! A aba Arquivos, só leitura, da pasta de uma tarefa ou de um projeto
+//! inteiro (o chip "Onde" troca entre a cópia da tarefa, o projeto e os
+//! outros projetos do workspace). À esquerda, uma busca só: pelo nome
+//! (Ctrl+P, enquanto digita) ou no código (Ctrl+Shift+F, com Enter), sobre a
+//! árvore da pasta ou a lista do que mudou; no meio, o arquivo aberto ou o
+//! diff dele contra a branch base. Para editar, o botão abre no editor
+//! (IntelliJ), na linha.
 //!
 //! Sem arquivo aberto, o meio é o começo: as três buscas com as teclas, os
-//! arquivos abertos há pouco nesta tarefa (ou, antes de abrir algum, os que
-//! mudaram nesta branch) e, no pé, as teclas da árvore.
+//! arquivos abertos há pouco (ou, antes de abrir algum, os que mudaram
+//! nesta branch) e, no pé, as teclas da árvore.
 //!
 //! A busca, o diff e o que mudou vêm prontos do núcleo, que confina tudo à
-//! pasta da tarefa e corta os resultados. Nada roda por tempo: cada pedido
-//! sai de uma ação (digitar, Enter, abrir a aba) numa thread.
+//! pasta e corta os resultados. Nada roda por tempo: cada pedido sai de uma
+//! ação (digitar, Enter, abrir a aba) numa thread.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -52,9 +54,20 @@ enum Fileira {
     Achado(usize),
 }
 
+/// Um lugar de onde ler os arquivos: a origem, o nome que o chip mostra e
+/// a pasta no disco (para abrir no sistema).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lugar {
+    pub origem: api::Origem,
+    pub nome: String,
+    pub pasta: String,
+}
+
 pub struct AbaArquivos {
-    tarefa: i64,
+    origem: api::Origem,
     arvore: gaveta::Arvore,
+    /// A busca é uma só: pelo nome ou, com `modo_codigo`, no código.
+    modo_codigo: bool,
     nome: String,
     nomes: Estado<api::BuscaNome>,
     texto: String,
@@ -84,10 +97,11 @@ pub struct AbaArquivos {
 }
 
 impl AbaArquivos {
-    pub fn nova(ctx: &egui::Context, tarefa: i64) -> AbaArquivos {
+    pub fn nova(ctx: &egui::Context, origem: api::Origem) -> AbaArquivos {
         let mut a = AbaArquivos {
-            tarefa,
-            arvore: gaveta::Arvore::nova(ctx, tarefa),
+            origem,
+            arvore: gaveta::Arvore::nova(ctx, origem),
+            modo_codigo: false,
             nome: String::new(),
             nomes: Estado::Nada,
             texto: String::new(),
@@ -116,10 +130,11 @@ impl AbaArquivos {
 
     /// A aba com a árvore e o que mudou já lidos, para as fotos.
     #[cfg(test)]
-    pub fn de_teste(tarefa: i64, raiz: api::ListaArquivos, mudancas: api::Mudancas) -> AbaArquivos {
+    pub fn de_teste(origem: api::Origem, raiz: api::ListaArquivos, mudancas: api::Mudancas) -> AbaArquivos {
         AbaArquivos {
-            tarefa,
-            arvore: gaveta::Arvore::de_teste(tarefa, raiz),
+            origem,
+            arvore: gaveta::Arvore::de_teste(origem, raiz),
+            modo_codigo: false,
             nome: String::new(),
             nomes: Estado::Nada,
             texto: String::new(),
@@ -154,12 +169,48 @@ impl AbaArquivos {
         }
     }
 
+    /// Ctrl+P: a busca pelo nome ganha o teclado.
     pub fn focar_nome(&mut self) {
+        self.modo_codigo = false;
         self.focar_nome = true;
     }
 
+    /// Ctrl+Shift+F: a busca no código ganha o teclado.
     pub fn focar_texto(&mut self) {
+        self.modo_codigo = true;
         self.focar_texto = true;
+    }
+
+    pub fn origem(&self) -> api::Origem {
+        self.origem
+    }
+
+    /// Passa a ler de outro lugar: a árvore, as buscas, o que mudou e o
+    /// aberto há pouco recomeçam do zero nele.
+    pub fn trocar(&mut self, ctx: &egui::Context, origem: api::Origem) {
+        if origem == self.origem {
+            return;
+        }
+        self.origem = origem;
+        self.arvore = gaveta::Arvore::nova(ctx, origem);
+        self.nome.clear();
+        self.texto.clear();
+        self.texto_pedido.clear();
+        self.nomes = Estado::Nada;
+        self.achados = Estado::Nada;
+        self.mudancas = Estado::Nada;
+        self.mudadas.clear();
+        self.so_mudou = false;
+        self.ver_diff = false;
+        self.diff = None;
+        self.github = Estado::Nada;
+        self.enviando = false;
+        self.abrir_depois = None;
+        self.erro_envio = None;
+        self.recentes.clear();
+        self.ultimo_aberto = None;
+        self.pedir_mudancas(ctx);
+        self.pedir_github(ctx);
     }
 
     /// Quantos arquivos mudaram contra a base (o número da aba), se já se sabe.
@@ -174,24 +225,25 @@ impl AbaArquivos {
         if !matches!(self.mudancas, Estado::Pronto(_)) {
             self.mudancas = Estado::Carregando;
         }
-        let tarefa = self.tarefa;
-        em_segundo_plano(&self.canal.0, ctx, move || Resposta::Mudancas(api::mudancas(tarefa)));
+        let origem = self.origem;
+        em_segundo_plano(&self.canal.0, ctx, move || Resposta::Mudancas(api::mudancas(origem)));
     }
 
+    /// O GitHub é da branch da tarefa: num projeto inteiro não há o que pedir.
     fn pedir_github(&mut self, ctx: &egui::Context) {
+        let api::Origem::Tarefa(tarefa) = self.origem else { return };
         if !matches!(self.github, Estado::Pronto(_)) {
             self.github = Estado::Carregando;
         }
-        let tarefa = self.tarefa;
         em_segundo_plano(&self.canal.0, ctx, move || Resposta::Github(api::github(tarefa)));
     }
 
     /// Manda a branch ao origin; `abrir` diz para abrir a página do PR quando chegar.
     fn enviar(&mut self, ctx: &egui::Context, abrir: bool) {
+        let api::Origem::Tarefa(tarefa) = self.origem else { return };
         self.enviando = true;
         self.erro_envio = None;
         self.abrir_depois = None;
-        let tarefa = self.tarefa;
         let (envio, ctx2) = (self.canal.0.clone(), ctx.clone());
         std::thread::spawn(move || {
             let r = api::enviar_ao_github(tarefa);
@@ -208,7 +260,7 @@ impl AbaArquivos {
     }
 
     fn pedir_nomes(&mut self, ctx: &egui::Context) {
-        let (tarefa, termo) = (self.tarefa, self.nome.trim().to_string());
+        let (origem, termo) = (self.origem, self.nome.trim().to_string());
         if termo.is_empty() {
             self.nomes = Estado::Nada;
             return;
@@ -217,13 +269,13 @@ impl AbaArquivos {
             self.nomes = Estado::Carregando;
         }
         em_segundo_plano(&self.canal.0, ctx, move || {
-            let r = api::buscar_nome(tarefa, &termo);
+            let r = api::buscar_nome(origem, &termo);
             Resposta::Nomes(termo, r)
         });
     }
 
     fn pedir_texto(&mut self, ctx: &egui::Context) {
-        let (tarefa, termo, maiusculas) = (self.tarefa, self.texto.clone(), self.maiusculas);
+        let (origem, termo, maiusculas) = (self.origem, self.texto.clone(), self.maiusculas);
         if termo.trim().is_empty() {
             self.achados = Estado::Nada;
             return;
@@ -231,16 +283,16 @@ impl AbaArquivos {
         self.texto_pedido = termo.clone();
         self.achados = Estado::Carregando;
         em_segundo_plano(&self.canal.0, ctx, move || {
-            let r = api::buscar_texto(tarefa, &termo, maiusculas);
+            let r = api::buscar_texto(origem, &termo, maiusculas);
             Resposta::Texto(termo, r)
         });
     }
 
     fn pedir_diff(&mut self, ctx: &egui::Context, caminho: &str, mostrar: bool) {
         self.diff = Some((caminho.to_string(), Estado::Carregando));
-        let (tarefa, caminho) = (self.tarefa, caminho.to_string());
+        let (origem, caminho) = (self.origem, caminho.to_string());
         em_segundo_plano(&self.canal.0, ctx, move || {
-            let r = api::ver_mudanca(tarefa, &caminho, mostrar);
+            let r = api::ver_mudanca(origem, &caminho, mostrar);
             Resposta::Diff(caminho, r)
         });
     }
@@ -328,28 +380,22 @@ impl AbaArquivos {
         }
     }
 
-    /// Desenha a aba em `area`. `editor`: o nome do editor, se houver.
-    pub fn mostrar(&mut self, ui: &mut egui::Ui, area: Rect, pasta: &str, editor: Option<&str>) -> Option<PedidoGaveta> {
+    /// Desenha a aba em `area`. `lugares`: de onde dá para ler (o atual é o
+    /// da origem desta aba; mais de um, o chip "Onde" troca). `editor`: o
+    /// nome do editor, se houver.
+    pub fn mostrar(&mut self, ui: &mut egui::Ui, area: Rect, lugares: &[Lugar], editor: Option<&str>) -> Option<PedidoGaveta> {
         self.receber();
         self.lembrar_aberto();
-        let lado = (area.width() * 0.24).clamp(240.0, 320.0);
+        let lado = (area.width() * 0.26).clamp(260.0, 340.0);
         let vao = 12.0;
         let esquerda = Rect::from_min_size(area.min, vec2(lado, area.height()));
-        let direita = Rect::from_min_max(pos2(area.right() - lado, area.top()), area.max);
-        let meio = Rect::from_min_max(pos2(esquerda.right() + vao, area.top()), pos2(direita.left() - vao, area.bottom()));
+        let meio = Rect::from_min_max(pos2(esquerda.right() + vao, area.top()), area.max);
         let mut pedido = None;
-        for (coluna, f) in [(esquerda, 0), (meio, 1), (direita, 2)] {
+        for (coluna, f) in [(esquerda, 0), (meio, 1)] {
             painel(ui, coluna);
-            let mut filho = ui.new_child(egui::UiBuilder::new().max_rect(coluna.shrink(12.0)).layout(egui::Layout::top_down(egui::Align::Min)));
+            let mut filho = ui.new_child(egui::UiBuilder::new().id_salt(("aba-arquivos", self.origem, f)).max_rect(coluna.shrink(12.0)).layout(egui::Layout::top_down(egui::Align::Min)));
             filho.set_clip_rect(coluna.shrink(2.0));
-            let pg = match f {
-                0 => self.coluna_esquerda(&mut filho, pasta),
-                1 => self.coluna_meio(&mut filho, editor),
-                _ => {
-                    self.coluna_busca(&mut filho);
-                    None
-                }
-            };
+            let pg = if f == 0 { self.coluna_esquerda(&mut filho, lugares) } else { self.coluna_meio(&mut filho, editor) };
             if pg.is_some() {
                 pedido = pg;
             }
@@ -357,58 +403,185 @@ impl AbaArquivos {
         pedido
     }
 
-    fn coluna_esquerda(&mut self, ui: &mut egui::Ui, pasta: &str) -> Option<PedidoGaveta> {
+    /// A coluna da esquerda: onde, a busca, e a árvore ou o que mudou (ou
+    /// os resultados da busca, no lugar deles).
+    fn coluna_esquerda(&mut self, ui: &mut egui::Ui, lugares: &[Lugar]) -> Option<PedidoGaveta> {
         let ctx = ui.ctx().clone();
-        let id = Id::new(("busca-nome", self.tarefa));
-        let campo = ui.add(
-            egui::TextEdit::singleline(&mut self.nome)
-                .id(id)
-                .hint_text("Buscar arquivo  Ctrl+P")
-                .desired_width(ui.available_width())
-                .margin(egui::Margin::symmetric(8, 6)),
-        );
-        if std::mem::take(&mut self.focar_nome) {
-            campo.request_focus();
-        }
-        if campo.changed() {
-            self.pedir_nomes(&ctx);
-        }
-        let com_foco = campo.has_focus();
-        if com_foco && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
-            self.nome.clear();
-            self.nomes = Estado::Nada;
-        }
-        let enter = campo.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        let mut pedido = self.linha_do_lugar(ui, lugares);
         ui.add_space(8.0);
-        if !self.nome.trim().is_empty() {
-            let primeiro = match &self.nomes {
-                Estado::Pronto(n) => n.arquivos.first().map(|a| a.caminho.clone()),
-                _ => None,
-            };
-            if enter && let Some(c) = primeiro {
-                self.abrir(&ctx, &c, None, false);
-                return None;
+        let buscando = self.linha_da_busca(ui);
+        ui.add_space(8.0);
+        if buscando {
+            if self.modo_codigo {
+                self.resultados_texto(ui);
+            } else {
+                self.resultados_nome(ui);
             }
-            self.resultados_nome(ui);
-            return None;
+            return pedido;
         }
-        let n = self.quantas_mudaram().unwrap_or(0);
-        let rotulo_mudou = format!("Mudou {n}");
-        if let Some(i) = tema::segmentado_com_largura(ui, &["Pasta", &rotulo_mudou], usize::from(self.so_mudou), Some(ui.available_width())) {
-            self.so_mudou = i == 1;
+        // Só com git há o que mudou; sem, a árvore vai direto.
+        let com_git = !matches!(&self.mudancas, Estado::Erro(_));
+        if com_git {
+            let n = self.quantas_mudaram().unwrap_or(0);
+            let rotulo_mudou = format!("Mudou {n}");
+            if let Some(i) = tema::segmentado_com_largura(ui, &["Pasta", &rotulo_mudou], usize::from(self.so_mudou), Some(ui.available_width())) {
+                self.so_mudou = i == 1;
+            }
+            ui.add_space(6.0);
+        } else {
+            self.so_mudou = false;
         }
-        ui.add_space(6.0);
         if self.so_mudou {
-            return self.lista_mudancas(ui);
+            return self.lista_mudancas(ui).or(pedido);
         }
+        let pasta = self.lugar_atual(lugares).map(|l| l.pasta.clone()).unwrap_or_default();
         let mudadas = std::mem::take(&mut self.mudadas);
-        let pedido = self.arvore.mostrar_arvore(ui, pasta, &mudadas);
+        let da_arvore = self.arvore.mostrar_arvore(ui, &pasta, &mudadas);
         self.mudadas = mudadas;
+        if da_arvore.is_some() {
+            pedido = da_arvore;
+        }
         // Abrir um arquivo pela árvore mostra o arquivo (não o diff).
         if self.ver_diff && self.diff.as_ref().map(|(c, _)| c.as_str()) != self.arvore.aberto() {
             self.ver_diff = false;
         }
+        let _ = ctx;
         pedido
+    }
+
+    fn lugar_atual<'a>(&self, lugares: &'a [Lugar]) -> Option<&'a Lugar> {
+        lugares.iter().find(|l| l.origem == self.origem).or(lugares.first())
+    }
+
+    /// Onde: o chip com o lugar (ou só o nome, com um lugar) e, à direita,
+    /// atualizar e abrir a pasta no sistema.
+    fn linha_do_lugar(&mut self, ui: &mut egui::Ui, lugares: &[Lugar]) -> Option<PedidoGaveta> {
+        let p = cores();
+        let ctx = ui.ctx().clone();
+        let atual = self.lugar_atual(lugares).cloned();
+        let mut pedido = None;
+        let mut trocar = None;
+        ui.horizontal(|ui| {
+            ui.set_height(30.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let dica = atual.as_ref().map(|l| format!("Abrir a pasta no sistema\n{}", l.pasta)).unwrap_or_else(|| "Abrir a pasta no sistema".into());
+                if tema::botao_icone(ui, tema::Icone::Pasta, 28.0).on_hover_text(dica).clicked()
+                    && let Some(l) = &atual
+                {
+                    pedido = Some(PedidoGaveta::AbrirPasta(l.pasta.clone()));
+                }
+                if tema::botao_icone(ui, tema::Icone::Atualizar, 28.0).on_hover_text("Ler a pasta de novo").clicked() {
+                    self.arvore.atualizar(&ctx);
+                    self.pedir_mudancas(&ctx);
+                }
+                let largura = ui.available_width() - 4.0;
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let nome = atual.as_ref().map(|l| l.nome.as_str()).unwrap_or("Arquivos");
+                    if lugares.len() > 1 {
+                        let r = tema::chip_com_largura(ui, "Onde", nome, false, largura).on_hover_text(atual.as_ref().map(|l| l.pasta.clone()).unwrap_or_default());
+                        egui::Popup::menu(&r).show(|ui| {
+                            ui.set_min_width(260.0);
+                            for l in lugares {
+                                if tema::opcao_menu_com(ui, &l.nome, Some(&l.pasta), true) {
+                                    trocar = Some(l.origem);
+                                    ui.close();
+                                }
+                            }
+                        });
+                    } else {
+                        let (rect, _) = ui.allocate_exact_size(vec2(largura, 28.0), Sense::hover());
+                        texto_cortado(ui.painter(), pos2(rect.left() + 4.0, rect.center().y), nome, forte(13.0), p.texto, rect.width() - 4.0);
+                    }
+                });
+            });
+        });
+        if let Some(origem) = trocar {
+            self.trocar(&ctx, origem);
+        }
+        pedido
+    }
+
+    /// A busca: um campo (pelo nome, ou no código com o chip "Código" e o
+    /// "Aa" das maiúsculas). Devolve se há uma busca na tela, no lugar da árvore.
+    fn linha_da_busca(&mut self, ui: &mut egui::Ui) -> bool {
+        let p = cores();
+        let ctx = ui.ctx().clone();
+        let mut buscar = false;
+        let mut limpar = false;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            // Os chips à direita, o campo com o resto.
+            let chips = if self.modo_codigo { 2 } else { 1 };
+            let largura = ui.available_width() - chips as f32 * 40.0 - 20.0;
+            let (id, dica) = if self.modo_codigo {
+                (Id::new(("busca-texto", self.origem)), "Buscar no código  Ctrl+Shift+F")
+            } else {
+                (Id::new(("busca-nome", self.origem)), "Buscar arquivo  Ctrl+P")
+            };
+            let texto = if self.modo_codigo { &mut self.texto } else { &mut self.nome };
+            let campo = ui.add(egui::TextEdit::singleline(texto).id(id).hint_text(dica).desired_width(largura).margin(egui::Margin::symmetric(8, 6)));
+            if std::mem::take(&mut self.focar_nome) || std::mem::take(&mut self.focar_texto) {
+                campo.request_focus();
+            }
+            let com_foco = campo.has_focus();
+            if com_foco && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                limpar = true;
+            }
+            let enter = campo.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if self.modo_codigo {
+                buscar = enter;
+                let aa = tema::chip_alternar(ui, "Aa", self.maiusculas).on_hover_text("Diferenciar maiúsculas");
+                if aa.clicked() {
+                    self.maiusculas = !self.maiusculas;
+                    buscar = !self.texto.trim().is_empty();
+                }
+            } else {
+                if campo.changed() {
+                    self.pedir_nomes(&ctx);
+                }
+                // Enter abre o primeiro achado.
+                if enter
+                    && let Estado::Pronto(n) = &self.nomes
+                    && let Some(primeiro) = n.arquivos.first().map(|a| a.caminho.clone())
+                {
+                    self.abrir(&ctx, &primeiro, None, false);
+                }
+            }
+            let codigo = tema::chip_alternar(ui, "</>", self.modo_codigo).on_hover_text(if self.modo_codigo { "Voltar à busca pelo nome (Ctrl+P)" } else { "Buscar no código (Ctrl+Shift+F)" });
+            if codigo.clicked() {
+                self.modo_codigo = !self.modo_codigo;
+                if self.modo_codigo {
+                    self.focar_texto = true;
+                } else {
+                    self.focar_nome = true;
+                }
+            }
+        });
+        if limpar {
+            if self.modo_codigo {
+                self.texto.clear();
+                self.texto_pedido.clear();
+                self.achados = Estado::Nada;
+            } else {
+                self.nome.clear();
+                self.nomes = Estado::Nada;
+            }
+        }
+        if buscar {
+            self.pedir_texto(&ctx);
+        }
+        if self.modo_codigo {
+            if self.texto.trim().is_empty() {
+                return false;
+            }
+            if matches!(self.achados, Estado::Nada) {
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new("Enter busca. Olha os arquivos de texto da pasta, sem os ignorados pelo git nem os que costumam ter senha.").size(11.5).color(p.suave));
+            }
+            return true;
+        }
+        !self.nome.trim().is_empty()
     }
 
     fn resultados_nome(&mut self, ui: &mut egui::Ui) {
@@ -432,7 +605,7 @@ impl AbaArquivos {
         let mut abrir = None;
         tema::linhas_coladas(
             ui,
-            egui::ScrollArea::vertical().id_salt(("nomes", self.tarefa)).auto_shrink(false),
+            egui::ScrollArea::vertical().id_salt(("nomes", self.origem)).auto_shrink(false),
             LINHA + 6.0,
             nomes.arquivos.len(),
             |ui, faixa| {
@@ -474,7 +647,7 @@ impl AbaArquivos {
     fn lista_mudancas(&mut self, ui: &mut egui::Ui) -> Option<PedidoGaveta> {
         let p = cores();
         let ctx = ui.ctx().clone();
-        let pedido = self.faixa_github(ui);
+        let pedido = if matches!(self.origem, api::Origem::Tarefa(_)) { self.faixa_github(ui) } else { None };
         let m = match &self.mudancas {
             Estado::Pronto(m) => m,
             Estado::Erro(e) => {
@@ -489,12 +662,12 @@ impl AbaArquivos {
         ui.label(egui::RichText::new(format!("Contra {}, com o que ainda não está em commit", m.base)).size(11.5).color(p.suave));
         ui.add_space(4.0);
         if m.arquivos.is_empty() {
-            aviso(ui, "Nada mudou nesta tarefa ainda.", false);
+            aviso(ui, "Nada mudou por aqui ainda.", false);
             return pedido;
         }
         let aberto = self.arvore.aberto().map(str::to_string);
         let mut abrir = None;
-        tema::linhas_coladas(ui, egui::ScrollArea::vertical().id_salt(("mudou", self.tarefa)).auto_shrink(false), LINHA, m.arquivos.len(), |ui, faixa| {
+        tema::linhas_coladas(ui, egui::ScrollArea::vertical().id_salt(("mudou", self.origem)).auto_shrink(false), LINHA, m.arquivos.len(), |ui, faixa| {
             for a in &m.arquivos[faixa] {
                 let largura = ui.available_width() - registro::MARGEM_ROLAGEM;
                 let (rect, r) = ui.allocate_exact_size(vec2(largura, LINHA), Sense::click());
@@ -553,7 +726,7 @@ impl AbaArquivos {
         let atualizar = tema::botao_icone_em(
             ui,
             Rect::from_center_size(pos2(direita - 10.0, y), vec2(20.0, 20.0)),
-            Id::new(("github-atualizar", self.tarefa)),
+            Id::new(("github-atualizar", self.origem)),
             tema::Icone::Atualizar,
         );
         if atualizar.on_hover_text("Atualizar").clicked() {
@@ -574,7 +747,7 @@ impl AbaArquivos {
                 ui.painter().galley(pos2(direita, y - gal.size().y / 2.0), gal, cor);
                 ui.painter().circle_filled(pos2(direita - 8.0, y), 3.0, cor);
                 let c = &pr.checks;
-                ui.interact(caixa, Id::new(("github-checks", self.tarefa)), Sense::hover())
+                ui.interact(caixa, Id::new(("github-checks", self.origem)), Sense::hover())
                     .on_hover_text(format!("{} ok · {} com falha · {} rodando, de {}", c.ok, c.falhou, c.rodando, c.total));
                 direita -= 18.0;
             }
@@ -745,7 +918,7 @@ impl AbaArquivos {
         let mut escolhida = None;
         for (i, (texto, teclas, detalhe)) in acoes.iter().enumerate() {
             let rect = Rect::from_min_size(pos2(x, y), vec2(largura, ACAO));
-            let r = ui.interact(rect, Id::new(("comeco-acao", self.tarefa, i)), Sense::click());
+            let r = ui.interact(rect, Id::new(("comeco-acao", self.origem, i)), Sense::click());
             if r.hovered() {
                 pintor.rect_filled(rect.expand2(vec2(8.0, 0.0)), CornerRadius::same(tema::RAIO_ETIQUETA), p.realce);
             }
@@ -763,8 +936,8 @@ impl AbaArquivos {
             y += ACAO;
         }
         match escolhida {
-            Some(0) => self.focar_nome = true,
-            Some(1) => self.focar_texto = true,
+            Some(0) => self.focar_nome(),
+            Some(1) => self.focar_texto(),
             Some(2) => {
                 self.so_mudou = true;
                 self.nome.clear();
@@ -779,7 +952,7 @@ impl AbaArquivos {
             y += 18.0;
             for (i, (caminho, marca)) in lista.iter().enumerate() {
                 let rect = Rect::from_min_size(pos2(x, y), vec2(largura, ITEM));
-                let r = ui.interact(rect, Id::new(("comeco-item", self.tarefa, i)), Sense::click());
+                let r = ui.interact(rect, Id::new(("comeco-item", self.origem, i)), Sense::click());
                 if r.hovered() {
                     pintor.rect_filled(rect.expand2(vec2(8.0, 0.0)), CornerRadius::same(tema::RAIO_ETIQUETA), p.realce);
                 }
@@ -882,39 +1055,12 @@ impl AbaArquivos {
         pedido
     }
 
-    fn coluna_busca(&mut self, ui: &mut egui::Ui) {
+    /// Os achados da busca no código, por arquivo, com a linha e o trecho.
+    fn resultados_texto(&mut self, ui: &mut egui::Ui) {
         let p = cores();
         let ctx = ui.ctx().clone();
-        let id = Id::new(("busca-texto", self.tarefa));
-        let mut buscar = false;
-        ui.horizontal(|ui| {
-            let largura = ui.available_width() - 60.0;
-            let campo = ui.add(
-                egui::TextEdit::singleline(&mut self.texto)
-                    .id(id)
-                    .hint_text("Buscar no código  Ctrl+Shift+F")
-                    .desired_width(largura)
-                    .margin(egui::Margin::symmetric(8, 6)),
-            );
-            if std::mem::take(&mut self.focar_texto) {
-                campo.request_focus();
-            }
-            buscar = campo.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            let aa = tema::chip_alternar(ui, "Aa", self.maiusculas).on_hover_text("Diferenciar maiúsculas");
-            if aa.clicked() {
-                self.maiusculas = !self.maiusculas;
-                buscar = !self.texto.trim().is_empty();
-            }
-        });
-        if buscar {
-            self.pedir_texto(&ctx);
-        }
-        ui.add_space(8.0);
         let achados = match &self.achados {
-            Estado::Nada => {
-                aviso(ui, "Digite e aperte Enter. A busca olha os arquivos de texto da pasta, sem os ignorados pelo git nem os que costumam ter senha.", false);
-                return;
-            }
+            Estado::Nada => return,
             Estado::Carregando => {
                 tema::esqueleto(ui.painter(), Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 14.0)), tema::RAIO_ETIQUETA);
                 return;
@@ -945,7 +1091,7 @@ impl AbaArquivos {
         let mut abrir = None;
         tema::linhas_coladas(
             ui,
-            egui::ScrollArea::vertical().id_salt(("achados", self.tarefa)).auto_shrink(false),
+            egui::ScrollArea::vertical().id_salt(("achados", self.origem)).auto_shrink(false),
             LINHA_ACHADO,
             fileiras.len(),
             |ui, faixa| {

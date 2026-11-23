@@ -15,11 +15,16 @@ use eframe::egui::{
 
 /// Cantos: etiquetas, controles, cartões, superfícies (colunas, painéis) e
 /// janelas. Uma pílula usa metade da altura. As peças novas usam só estes.
+/// As alturas dos controles: o botão principal, os botões secundários e os
+/// chips (um pouco menores) e as linhas de menu.
+pub const ALTURA_BOTAO: f32 = 32.0;
+pub const ALTURA_CONTROLE: f32 = 30.0;
+pub const ALTURA_MENU: f32 = 30.0;
 pub const RAIO_ETIQUETA: u8 = 6;
 pub const RAIO_CONTROLE: u8 = 8;
 pub const RAIO_CARTAO: u8 = 10;
 pub const RAIO_SUPERFICIE: u8 = 12;
-pub const RAIO_JANELA: u8 = 16;
+pub const RAIO_JANELA: u8 = 12;
 
 pub struct Paleta {
     /// Fundo do conteúdo: o cartão principal e as telas que ocupam a janela.
@@ -446,7 +451,7 @@ pub fn largura_chip(ui: &egui::Ui, rotulo: &str, valor: &str) -> f32 {
     let rotulo = if valor.is_empty() { rotulo.to_owned() } else { format!("{rotulo}: ") };
     let r = ui.painter().layout_no_wrap(rotulo, fonte, p.suave).size().x;
     let v = ui.painter().layout_no_wrap(valor.to_owned(), forte(13.0), p.texto).size().x;
-    14.0 + r + v + 10.0 + 7.0 + 14.0
+    12.0 + r + v + 8.0 + 7.0 + 12.0
 }
 
 /// O chip em até `maximo` de largura: o valor se corta com "…" (quem chama
@@ -459,10 +464,10 @@ pub fn chip_com_largura(ui: &mut egui::Ui, rotulo: &str, valor: &str, em_uso: bo
     let texto_rotulo = ui.painter().layout_no_wrap(rotulo, fonte.clone(), cor_rotulo);
     let cor_valor = if em_uso { p.destaque } else { p.texto };
     // Respiro: 14 antes do texto, 10 entre o texto e a seta, 14 depois da seta.
-    let fixo = 14.0 + texto_rotulo.size().x + 10.0 + 7.0 + 14.0;
+    let fixo = 12.0 + texto_rotulo.size().x + 8.0 + 7.0 + 12.0;
     let texto_valor = cortar(ui.painter(), valor, egui::TextFormat::simple(forte(13.0), cor_valor), (maximo - fixo).max(24.0), 1, true);
     let largura = fixo + texto_valor.size().x;
-    let (rect, resposta) = ui.allocate_exact_size(vec2(largura, 32.0), Sense::click());
+    let (rect, resposta) = ui.allocate_exact_size(vec2(largura, ALTURA_CONTROLE), Sense::click());
     let resposta = resposta.on_hover_cursor(egui::CursorIcon::PointingHand);
     let tingido = misturar(p.superficie_alta, p.destaque, if claro() { 0.12 } else { 0.18 });
     let fundo = cor_animada(ui, resposta.id.with("mouse"), resposta.hovered(), p.superficie_alta, p.realce);
@@ -470,12 +475,12 @@ pub fn chip_com_largura(ui: &mut egui::Ui, rotulo: &str, valor: &str, em_uso: bo
     let fundo = fundo.lerp_to_gamma(tingido, uso);
     let borda = p.borda.lerp_to_gamma(misturar(p.superficie_alta, p.destaque, 0.6), uso);
     let pintor = ui.painter();
-    pintor.rect(rect, CornerRadius::same(16), fundo, Stroke::new(1.0, borda), egui::StrokeKind::Inside);
+    pintor.rect(rect, CornerRadius::same(RAIO_CONTROLE), fundo, Stroke::new(1.0, borda), egui::StrokeKind::Inside);
     let y = rect.center().y;
-    let x = rect.left() + 14.0;
+    let x = rect.left() + 12.0;
     pintor.galley(pos2(x, y - texto_rotulo.size().y / 2.0), texto_rotulo.clone(), cor_rotulo);
     pintor.galley(pos2(x + texto_rotulo.size().x, y - texto_valor.size().y / 2.0), texto_valor, p.texto);
-    seta(pintor, pos2(rect.right() - 17.5, y + 0.5), if em_uso { p.destaque } else { p.suave });
+    seta(pintor, pos2(rect.right() - 15.5, y + 0.5), if em_uso { p.destaque } else { p.suave });
     resposta
 }
 
@@ -511,12 +516,12 @@ pub fn segmentado_com_largura(ui: &mut egui::Ui, opcoes: &[&str], escolhida: usi
         Some(total) => vec![(total - 8.0) / opcoes.len() as f32; opcoes.len()],
         None => opcoes.iter().map(|o| ui.painter().layout_no_wrap((*o).to_owned(), fonte.clone(), p.texto).size().x + 30.0).collect(),
     };
-    let (rect, _) = ui.allocate_exact_size(vec2(larguras.iter().sum::<f32>() + 8.0, 34.0), Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::same(17), p.superficie);
+    let (rect, _) = ui.allocate_exact_size(vec2(larguras.iter().sum::<f32>() + 6.0, ALTURA_CONTROLE), Sense::hover());
+    ui.painter().rect(rect, CornerRadius::same(RAIO_CONTROLE), p.superficie, Stroke::new(1.0, p.borda.gamma_multiply(0.6)), egui::StrokeKind::Inside);
     let mut partes = Vec::with_capacity(opcoes.len());
-    let mut x = rect.left() + 4.0;
+    let mut x = rect.left() + 3.0;
     for largura in &larguras {
-        partes.push(Rect::from_min_size(pos2(x, rect.top() + 4.0), vec2(*largura, rect.height() - 8.0)));
+        partes.push(Rect::from_min_size(pos2(x, rect.top() + 3.0), vec2(*largura, rect.height() - 6.0)));
         x += largura;
     }
     let id = ui.id().with(("segmentado", opcoes[0]));
@@ -526,14 +531,14 @@ pub fn segmentado_com_largura(ui: &mut egui::Ui, opcoes: &[&str], escolhida: usi
     if let (Some(a), Some(b)) = (partes.get(de), partes.get(para)) {
         let t = posicao - de as f32;
         let pilula = Rect::from_min_max(a.min.lerp(b.min, t), a.max.lerp(b.max, t));
-        ui.painter().rect(pilula, CornerRadius::same(12), p.superficie_alta, Stroke::new(1.0, p.borda), egui::StrokeKind::Inside);
+        ui.painter().rect(pilula, CornerRadius::same(RAIO_ETIQUETA), p.superficie_alta, Stroke::new(1.0, p.borda), egui::StrokeKind::Inside);
     }
     let mut clicada = None;
     for (i, (opcao, parte)) in opcoes.iter().zip(&partes).enumerate() {
         let resposta = ui.interact(*parte, id.with(i), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         let mouse = transicao(ui, resposta.id.with("mouse"), resposta.hovered() && i != escolhida);
         if mouse > 0.0 {
-            ui.painter().rect_filled(*parte, CornerRadius::same(12), p.realce.gamma_multiply(mouse));
+            ui.painter().rect_filled(*parte, CornerRadius::same(RAIO_ETIQUETA), p.realce.gamma_multiply(mouse));
         }
         let cor = cor_animada(ui, resposta.id.with("cor"), i == escolhida, p.suave, p.texto);
         let fonte = if i == escolhida { forte(13.0) } else { fonte.clone() };
@@ -656,18 +661,22 @@ pub fn fundo_ao_passar(ui: &egui::Ui, resposta: &Response, rect: Rect, raio: u8,
 /// opção escolhida. Retorna se foi clicado.
 pub fn opcao_menu(ui: &mut egui::Ui, texto: &str, marcada: bool) -> bool {
     let p = cores();
-    let fonte = if marcada { forte(13.5) } else { FontId::proportional(13.5) };
-    let galeria = ui.painter().layout_no_wrap(texto.to_owned(), fonte, p.texto);
+    let galeria = ui.painter().layout_no_wrap(texto.to_owned(), FontId::proportional(13.0), p.texto);
     // A largura mínima do menu (set_min_width) manda; ocupar o disponível faria um
     // menu de contexto tomar a tela inteira.
-    let largura = (galeria.size().x + 56.0).max(ui.min_rect().width());
-    let (rect, resposta) = ui.allocate_exact_size(vec2(largura, 32.0), Sense::click());
+    let largura = (galeria.size().x + 52.0).max(ui.min_rect().width());
+    let (rect, resposta) = ui.allocate_exact_size(vec2(largura, ALTURA_MENU), Sense::click());
     fundo_ao_passar(ui, &resposta, rect, RAIO_ETIQUETA, true);
-    ui.painter().galley(pos2(rect.left() + 14.0, rect.center().y - galeria.size().y / 2.0), galeria, p.texto);
-    if marcada {
-        ui.painter().circle_filled(pos2(rect.right() - 16.0, rect.center().y), 3.5, p.destaque);
-    }
+    ui.painter().galley(pos2(rect.left() + 12.0, rect.center().y - galeria.size().y / 2.0), galeria, p.texto);
+    marca_de_menu(ui.painter(), rect, marcada);
     resposta.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// A marca da opção escolhida num menu: o check em destaque, à direita.
+pub fn marca_de_menu(pintor: &egui::Painter, rect: Rect, marcada: bool) {
+    if marcada {
+        desenhar_icone(pintor, pos2(rect.right() - 16.0, rect.center().y), Icone::Check, cores().destaque);
+    }
 }
 
 /// Item de menu numa árvore (o menu "Ver": o perfil, os workspaces e os
@@ -675,22 +684,21 @@ pub fn opcao_menu(ui: &mut egui::Ui, texto: &str, marcada: bool) -> bool {
 /// suave depois do texto ("· 2 projetos").
 pub fn opcao_menu_arvore(ui: &mut egui::Ui, texto: &str, detalhe: Option<&str>, nivel: u8, marcada: bool) -> bool {
     let p = cores();
-    let fonte = if marcada { forte(13.5) } else { FontId::proportional(13.5) };
+    // O nível 0 (o workspace) é um cabeçalho: seminegrito; os projetos, texto normal.
+    let fonte = if nivel == 0 { forte(13.0) } else { FontId::proportional(13.0) };
     let galeria = ui.painter().layout_no_wrap(texto.to_owned(), fonte, p.texto);
-    let detalhe = detalhe.map(|d| ui.painter().layout_no_wrap(d.to_owned(), FontId::proportional(12.0), p.suave));
+    let detalhe = detalhe.map(|d| ui.painter().layout_no_wrap(d.to_owned(), FontId::proportional(11.5), p.suave));
     let recuo = 16.0 * nivel as f32;
-    let largura = (galeria.size().x + detalhe.as_ref().map_or(0.0, |d| d.size().x + 6.0) + recuo + 56.0).max(ui.min_rect().width());
-    let (rect, resposta) = ui.allocate_exact_size(vec2(largura, 32.0), Sense::click());
+    let largura = (galeria.size().x + detalhe.as_ref().map_or(0.0, |d| d.size().x + 6.0) + recuo + 52.0).max(ui.min_rect().width());
+    let (rect, resposta) = ui.allocate_exact_size(vec2(largura, ALTURA_MENU), Sense::click());
     fundo_ao_passar(ui, &resposta, rect, RAIO_ETIQUETA, true);
-    let x = rect.left() + 14.0 + recuo;
+    let x = rect.left() + 12.0 + recuo;
     let largura_texto = galeria.size().x;
     ui.painter().galley(pos2(x, rect.center().y - galeria.size().y / 2.0), galeria, p.texto);
     if let Some(d) = detalhe {
         ui.painter().galley(pos2(x + largura_texto + 6.0, rect.center().y - d.size().y / 2.0), d, p.suave);
     }
-    if marcada {
-        ui.painter().circle_filled(pos2(rect.right() - 16.0, rect.center().y), 3.5, p.destaque);
-    }
+    marca_de_menu(ui.painter(), rect, marcada);
     resposta.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
@@ -795,12 +803,13 @@ pub fn moldura_janela() -> egui::Frame {
         .shadow(egui::Shadow { offset: [0, 10], blur: 30, spread: 0, color: Color32::from_black_alpha(if claro() { 40 } else { 110 }) })
 }
 
-/// Botão principal: pílula preenchida na cor de destaque.
+/// Botão principal: pílula preenchida na cor de destaque, com um brilho
+/// leve em cima e uma sombra curta embaixo, para parecer apertável. Com
+/// o mouse em cima clareia, apertado escurece; inativo, cinza e sem clique.
 pub fn botao_principal(ui: &mut egui::Ui, texto: &str, ativo: bool) -> Response {
     let p = cores();
-    let galeria = ui.painter().layout_no_wrap(texto.to_owned(), forte(13.5), p.texto);
-    let (rect, resposta) = ui.allocate_exact_size(vec2(galeria.size().x + 32.0, 34.0), if ativo { Sense::click() } else { Sense::hover() });
-    let fundo = if ativo { cor_animada(ui, resposta.id.with("mouse"), resposta.hovered(), p.destaque, misturar(p.destaque, p.fundo, 0.15)) } else { p.realce };
+    let galeria = ui.painter().layout_no_wrap(texto.to_owned(), forte(13.0), p.texto);
+    let (rect, resposta) = ui.allocate_exact_size(vec2(galeria.size().x + 28.0, ALTURA_BOTAO), if ativo { Sense::click() } else { Sense::hover() });
     let cor = if !ativo {
         p.suave
     } else if claro() {
@@ -808,9 +817,36 @@ pub fn botao_principal(ui: &mut egui::Ui, texto: &str, ativo: bool) -> Response 
     } else {
         p.fundo
     };
-    ui.painter().rect_filled(rect, CornerRadius::same(17), fundo);
-    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, texto, forte(13.5), cor);
+    if ativo {
+        pilula_de_destaque(ui, rect, resposta.id, resposta.hovered(), resposta.is_pointer_button_down_on());
+    } else {
+        ui.painter().rect(rect, CornerRadius::same(RAIO_CONTROLE), p.realce, Stroke::new(1.0, p.borda.gamma_multiply(0.5)), egui::StrokeKind::Inside);
+    }
+    if resposta.has_focus() {
+        ui.painter().rect_stroke(rect.expand(2.0), CornerRadius::same(RAIO_CONTROLE + 2), Stroke::new(1.5, p.destaque), egui::StrokeKind::Outside);
+    }
+    ui.painter().galley(rect.center() - galeria.size() / 2.0, galeria, cor);
     if ativo { resposta.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resposta }
+}
+
+/// O fundo de um botão principal: a sombra de 1 px por baixo, o
+/// preenchimento e o brilho na metade de cima. O mesmo desenho em todo
+/// botão de destaque, para a tela inteira ter um só.
+pub fn pilula_de_destaque(ui: &egui::Ui, rect: Rect, id: egui::Id, em_cima: bool, apertado: bool) {
+    let p = cores();
+    let raio = CornerRadius::same(RAIO_CONTROLE);
+    let claro_em_cima = misturar(p.destaque, Color32::WHITE, if claro() { 0.1 } else { 0.14 });
+    let mut fundo = cor_animada(ui, id.with("mouse"), em_cima, p.destaque, claro_em_cima);
+    if apertado {
+        fundo = misturar(p.destaque, Color32::BLACK, 0.12);
+    }
+    let pintor = ui.painter();
+    pintor.rect_filled(rect.translate(vec2(0.0, 1.0)), raio, Color32::from_black_alpha(if claro() { 28 } else { 70 }));
+    pintor.rect_filled(rect, raio, fundo);
+    // O brilho: a metade de cima, um pouco mais clara, recortada na pílula.
+    let brilho = pintor.with_clip_rect(Rect::from_min_max(rect.min, pos2(rect.right(), rect.center().y)).intersect(pintor.clip_rect()));
+    brilho.rect_filled(rect.shrink(1.0), raio, Color32::from_white_alpha(if claro() { 22 } else { 16 }));
+    pintor.rect_stroke(rect, raio, Stroke::new(1.0, Color32::from_white_alpha(if claro() { 30 } else { 22 })), egui::StrokeKind::Inside);
 }
 
 /// Botão secundário: pílula discreta, sem seta (para ações, não para menus).
@@ -824,7 +860,7 @@ pub fn botao_secundario_com(ui: &mut egui::Ui, texto: &str, ativo: bool) -> Resp
     let p = cores();
     let cor = if ativo { p.texto } else { p.suave };
     let galeria = ui.painter().layout_no_wrap(texto.to_owned(), FontId::proportional(13.0), cor);
-    let (rect, resposta) = ui.allocate_exact_size(vec2(galeria.size().x + 28.0, 32.0), if ativo { Sense::click() } else { Sense::hover() });
+    let (rect, resposta) = ui.allocate_exact_size(vec2(galeria.size().x + 24.0, ALTURA_CONTROLE), if ativo { Sense::click() } else { Sense::hover() });
     let (fundo, borda) = if ativo {
         (cor_animada(ui, resposta.id.with("mouse"), resposta.hovered(), p.superficie_alta, p.realce), p.borda)
     } else {
@@ -832,7 +868,7 @@ pub fn botao_secundario_com(ui: &mut egui::Ui, texto: &str, ativo: bool) -> Resp
     };
     // Com o foco do teclado (a confirmação de escrita começa em "Cancelar"), o contorno de foco.
     let borda = if resposta.has_focus() { Stroke::new(1.5, p.destaque) } else { Stroke::new(1.0, borda) };
-    ui.painter().rect(rect, CornerRadius::same(16), fundo, borda, egui::StrokeKind::Inside);
+    ui.painter().rect(rect, CornerRadius::same(RAIO_CONTROLE), fundo, borda, egui::StrokeKind::Inside);
     ui.painter().galley(rect.center() - galeria.size() / 2.0, galeria, cor);
     if ativo { resposta.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resposta }
 }
@@ -1740,13 +1776,13 @@ pub fn chip_alternar(ui: &mut egui::Ui, rotulo: &str, ativo: bool) -> Response {
     let galeria = ui.painter().layout_no_wrap(rotulo.to_owned(), fonte, p.texto);
     // A largura é a do texto em negrito nos dois estados: ligar não empurra os vizinhos.
     let largura = ui.painter().layout_no_wrap(rotulo.to_owned(), forte(13.0), p.texto).size().x;
-    let (rect, resposta) = ui.allocate_exact_size(vec2(largura + 28.0, 32.0), Sense::click());
+    let (rect, resposta) = ui.allocate_exact_size(vec2(largura + 24.0, ALTURA_CONTROLE), Sense::click());
     let resposta = resposta.on_hover_cursor(egui::CursorIcon::PointingHand);
     let fundo = cor_animada(ui, resposta.id.with("mouse"), resposta.hovered(), p.superficie_alta, p.realce);
     let ligado = transicao(ui, resposta.id.with("ligado"), ativo);
     let fundo = fundo.lerp_to_gamma(misturar(p.superficie_alta, p.destaque, if claro() { 0.12 } else { 0.18 }), ligado);
     let borda = p.borda.lerp_to_gamma(misturar(p.superficie_alta, p.destaque, 0.6), ligado);
-    ui.painter().rect(rect, CornerRadius::same(16), fundo, Stroke::new(1.0, borda), egui::StrokeKind::Inside);
+    ui.painter().rect(rect, CornerRadius::same(RAIO_CONTROLE), fundo, Stroke::new(1.0, borda), egui::StrokeKind::Inside);
     ui.painter().galley(rect.center() - galeria.size() / 2.0, galeria, p.texto);
     resposta
 }
@@ -1956,14 +1992,14 @@ pub fn texto_sem_inicio(pintor: &egui::Painter, pos: Pos2, texto: &str, fonte: F
 pub fn opcao_menu_com(ui: &mut egui::Ui, texto: &str, atalho: Option<&str>, ativa: bool) -> bool {
     let p = cores();
     let cor = if ativa { p.texto } else { p.suave };
-    let galeria = ui.painter().layout_no_wrap(texto.to_owned(), FontId::proportional(13.5), cor);
-    let atalho = atalho.map(|a| ui.painter().layout_no_wrap(a.to_owned(), FontId::proportional(12.0), p.suave));
-    let largura = (galeria.size().x + atalho.as_ref().map_or(0.0, |a| a.size().x + 24.0) + 40.0).max(ui.min_rect().width());
-    let (rect, resposta) = ui.allocate_exact_size(vec2(largura, 32.0), if ativa { Sense::click() } else { Sense::hover() });
+    let galeria = ui.painter().layout_no_wrap(texto.to_owned(), FontId::proportional(13.0), cor);
+    let atalho = atalho.map(|a| ui.painter().layout_no_wrap(a.to_owned(), FontId::proportional(11.5), p.suave));
+    let largura = (galeria.size().x + atalho.as_ref().map_or(0.0, |a| a.size().x + 24.0) + 36.0).max(ui.min_rect().width());
+    let (rect, resposta) = ui.allocate_exact_size(vec2(largura, ALTURA_MENU), if ativa { Sense::click() } else { Sense::hover() });
     fundo_ao_passar(ui, &resposta, rect, RAIO_ETIQUETA, ativa);
-    ui.painter().galley(pos2(rect.left() + 14.0, rect.center().y - galeria.size().y / 2.0), galeria, cor);
+    ui.painter().galley(pos2(rect.left() + 12.0, rect.center().y - galeria.size().y / 2.0), galeria, cor);
     if let Some(a) = atalho {
-        ui.painter().galley(pos2(rect.right() - 14.0 - a.size().x, rect.center().y - a.size().y / 2.0), a, p.suave);
+        ui.painter().galley(pos2(rect.right() - 12.0 - a.size().x, rect.center().y - a.size().y / 2.0), a, p.suave);
     }
     ativa && resposta.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
@@ -1972,11 +2008,11 @@ pub fn opcao_menu_com(ui: &mut egui::Ui, texto: &str, atalho: Option<&str>, ativ
 /// (a seta à direita diz que tem mais).
 pub fn submenu<R>(ui: &mut egui::Ui, texto: &str, conteudo: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
     let p = cores();
-    let galeria = ui.painter().layout_no_wrap(texto.to_owned(), FontId::proportional(13.5), p.texto);
-    let largura = (galeria.size().x + 64.0).max(ui.min_rect().width());
-    let (rect, resposta) = ui.allocate_exact_size(vec2(largura, 32.0), Sense::click());
+    let galeria = ui.painter().layout_no_wrap(texto.to_owned(), FontId::proportional(13.0), p.texto);
+    let largura = (galeria.size().x + 60.0).max(ui.min_rect().width());
+    let (rect, resposta) = ui.allocate_exact_size(vec2(largura, ALTURA_MENU), Sense::click());
     fundo_ao_passar(ui, &resposta, rect, RAIO_ETIQUETA, true);
-    ui.painter().galley(pos2(rect.left() + 14.0, rect.center().y - galeria.size().y / 2.0), galeria, p.texto);
+    ui.painter().galley(pos2(rect.left() + 12.0, rect.center().y - galeria.size().y / 2.0), galeria, p.texto);
     let c = pos2(rect.right() - 16.0, rect.center().y);
     ui.painter().add(Shape::convex_polygon(vec![c + vec2(-2.5, -4.0), c + vec2(2.5, 0.0), c + vec2(-2.5, 4.0)], p.suave, Stroke::NONE));
     egui::containers::menu::SubMenu::new().show(ui, &resposta, conteudo).map(|r| r.inner)
@@ -2265,6 +2301,18 @@ pub fn rect_cartao_principal(janela: Rect, esquerda: f32) -> Rect {
 /// O cartão do conteúdo: sombra longa e fraca, borda suave e o fio de luz no topo.
 pub fn cartao_principal(pintor: &egui::Painter, rect: Rect) {
     cartao_solto(pintor, rect, cores().fundo);
+}
+
+/// O painel da barra lateral encaixado no cartão do conteúdo: a parte
+/// esquerda dele, com os cantos de fora curvos como os do cartão, os de
+/// dentro retos, e o fio da borda à direita separando os dois.
+pub fn painel_encaixado(pintor: &egui::Painter, rect: Rect, fundo: Color32) {
+    let p = cores();
+    let raio = CornerRadius { nw: RAIO_MOLDURA, sw: RAIO_MOLDURA, ne: 0, se: 0 };
+    pintor.rect(rect, raio, fundo, Stroke::new(1.0, misturar(p.borda, fundo, 0.2)), egui::StrokeKind::Inside);
+    pintor.vline(rect.right() - 0.5, rect.y_range(), Stroke::new(1.0, p.borda));
+    let curva = RAIO_MOLDURA as f32;
+    pintor.hline((rect.left() + curva)..=rect.right(), rect.top() + 1.5, Stroke::new(1.0, p.luz));
 }
 
 /// Um cartão solto sobre o gradiente (o do conteúdo, o painel da barra

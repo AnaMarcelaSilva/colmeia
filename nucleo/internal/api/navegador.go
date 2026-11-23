@@ -52,10 +52,17 @@ func (s *Servidor) definirApresentando(w http.ResponseWriter, r *http.Request) {
 	responderJSON(w, map[string]any{"ok": true})
 }
 
+// A árvore de arquivos, da tarefa (a pasta onde os agentes dela trabalham)
+// e do projeto (a pasta dele): os mesmos handlers, cada um com a sua pasta.
 func (s *Servidor) rotasArquivos(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/tarefas/{id}/arquivos", s.listarArquivos)
-	mux.HandleFunc("GET /v1/tarefas/{id}/arquivo", s.verArquivo)
-	mux.HandleFunc("GET /v1/tarefas/{id}/arquivo/imagem", s.imagemDoArquivo)
+	for _, dono := range []struct {
+		rota  string
+		pasta func(*http.Request) (string, error)
+	}{{"/v1/tarefas/{id}", s.pastaDaTarefa}, {"/v1/projetos/{id}", s.pastaDoProjeto}} {
+		mux.HandleFunc("GET "+dono.rota+"/arquivos", listarArquivos(dono.pasta))
+		mux.HandleFunc("GET "+dono.rota+"/arquivo", verArquivo(dono.pasta))
+		mux.HandleFunc("GET "+dono.rota+"/arquivo/imagem", imagemDoArquivo(dono.pasta))
+	}
 }
 
 // infoNavegador diz se há um Chrome ou Chromium para a Colmeia usar.
@@ -178,50 +185,69 @@ func (s *Servidor) pastaDaTarefa(r *http.Request) (string, error) {
 	return t.Pasta(p), nil
 }
 
-// listarArquivos lista um nível da pasta da tarefa (só leitura).
-func (s *Servidor) listarArquivos(w http.ResponseWriter, r *http.Request) {
-	pasta, err := s.pastaDaTarefa(r)
+// pastaDoProjeto devolve a pasta do projeto.
+func (s *Servidor) pastaDoProjeto(r *http.Request) (string, error) {
+	id, err := idDaRota(r)
 	if err != nil {
-		responderErro(w, err)
-		return
+		return "", err
 	}
-	lista, mais, err := arquivos.Listar(pasta, r.URL.Query().Get("caminho"))
+	p, err := s.Banco.Projeto(r.Context(), id)
 	if err != nil {
-		responderErro(w, erroDeArquivo(err))
-		return
+		return "", err
 	}
-	responderJSON(w, map[string]any{"pasta": pasta, "entradas": lista, "mais": mais})
+	return p.Caminho, nil
 }
 
-// verArquivo devolve a pré-visualização de um arquivo da pasta da tarefa.
-func (s *Servidor) verArquivo(w http.ResponseWriter, r *http.Request) {
-	pasta, err := s.pastaDaTarefa(r)
-	if err != nil {
-		responderErro(w, err)
-		return
+// listarArquivos lista um nível da pasta (só leitura).
+func listarArquivos(pastaDe func(*http.Request) (string, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		pasta, err := pastaDe(r)
+		if err != nil {
+			responderErro(w, err)
+			return
+		}
+		lista, mais, err := arquivos.Listar(pasta, r.URL.Query().Get("caminho"))
+		if err != nil {
+			responderErro(w, erroDeArquivo(err))
+			return
+		}
+		responderJSON(w, map[string]any{"pasta": pasta, "entradas": lista, "mais": mais})
 	}
-	mostrar, _ := strconv.ParseBool(r.URL.Query().Get("mostrar"))
-	previa, err := arquivos.Ver(pasta, r.URL.Query().Get("caminho"), mostrar)
-	if err != nil {
-		responderErro(w, erroDeArquivo(err))
-		return
+}
+
+// verArquivo devolve a pré-visualização de um arquivo da pasta.
+func verArquivo(pastaDe func(*http.Request) (string, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		pasta, err := pastaDe(r)
+		if err != nil {
+			responderErro(w, err)
+			return
+		}
+		mostrar, _ := strconv.ParseBool(r.URL.Query().Get("mostrar"))
+		previa, err := arquivos.Ver(pasta, r.URL.Query().Get("caminho"), mostrar)
+		if err != nil {
+			responderErro(w, erroDeArquivo(err))
+			return
+		}
+		responderJSON(w, previa)
 	}
-	responderJSON(w, previa)
 }
 
 // imagemDoArquivo devolve a imagem do arquivo como PNG reduzido.
-func (s *Servidor) imagemDoArquivo(w http.ResponseWriter, r *http.Request) {
-	pasta, err := s.pastaDaTarefa(r)
-	if err != nil {
-		responderErro(w, err)
-		return
+func imagemDoArquivo(pastaDe func(*http.Request) (string, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		pasta, err := pastaDe(r)
+		if err != nil {
+			responderErro(w, err)
+			return
+		}
+		png, err := arquivos.Imagem(pasta, r.URL.Query().Get("caminho"), arquivos.LadoPrevia)
+		if err != nil {
+			responderErro(w, erroDeArquivo(err))
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Write(png)
 	}
-	png, err := arquivos.Imagem(pasta, r.URL.Query().Get("caminho"), arquivos.LadoPrevia)
-	if err != nil {
-		responderErro(w, erroDeArquivo(err))
-		return
-	}
-	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Write(png)
 }

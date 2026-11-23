@@ -118,6 +118,8 @@ enum Tela {
     Conhecimento(i64),
     /// As rotinas do workspace.
     Rotinas(i64),
+    /// Os arquivos dos projetos do workspace.
+    Arquivos(i64),
     /// Os bancos de dados do perfil.
     Banco,
 }
@@ -316,6 +318,8 @@ struct Colmeia {
     aba: tarefa::Aba,
     mosaico: bool,
     abas_arquivos: HashMap<i64, arquivos::AbaArquivos>,
+    /// A tela Arquivos de cada workspace.
+    arquivos_ws: HashMap<i64, arquivos::AbaArquivos>,
     conversas: conversas::Conversas,
     descricoes: HashMap<i64, descricao::Descricao>,
     /// O agente escreveu a descrição sem você ver (o ponto na aba).
@@ -433,6 +437,7 @@ impl Colmeia {
             aba: tarefa::Aba::Terminal,
             mosaico: false,
             abas_arquivos: HashMap::new(),
+            arquivos_ws: HashMap::new(),
             conversas: conversas::Conversas::default(),
             descricoes: HashMap::new(),
             novidade_na_descricao: HashSet::new(),
@@ -569,6 +574,7 @@ impl Colmeia {
         self.aba = tarefa::Aba::Terminal;
         self.tarefa_na_tela = None;
         self.abas_arquivos.clear();
+        self.arquivos_ws.clear();
         self.descricoes.clear();
         self.novidade_na_descricao.clear();
         self.novidade_na_lousa.clear();
@@ -1230,6 +1236,14 @@ impl Colmeia {
         !self.demo && self.pode_mudar() && !self.modelo.projetos.is_empty()
     }
 
+    /// O "+" de um projeto na barra lateral: a tarefa nova já nele.
+    fn nova_tarefa_no_projeto(&mut self, projeto: i64) {
+        if let Some(p) = self.modelo.projetos.iter().find(|p| p.id == projeto).cloned() {
+            let outros: Vec<Projeto> = self.modelo.projetos.iter().filter(|o| o.workspace_id == p.workspace_id).cloned().collect();
+            self.dialogo = Some(Dialogo::NovaTarefa(dialogos::NovaTarefa::new(p, outros)));
+        }
+    }
+
     /// Abre o diálogo da tarefa nova; ela entra em `coluna` (o "+" de cada coluna).
     fn nova_tarefa(&mut self, coluna: Coluna) {
         // Em "Todos os projetos" e num workspace, o diálogo deixa escolher o projeto.
@@ -1408,11 +1422,13 @@ impl Colmeia {
         // No alto do cartão, com os cantos de cima dele.
         let m = tema::MARGEM_MOLDURA as i8;
         let raio = tema::RAIO_MOLDURA;
+        // Com o painel da barra lateral aberto, o canto esquerdo encosta nele: reto.
+        let nw = if self.lateral.painel_visivel(ui.ctx()) { 0 } else { raio };
         let moldura = egui::Frame::new()
             .fill(fundo)
             .inner_margin(egui::Margin::symmetric(20, 6))
             .outer_margin(egui::Margin { left: 0, right: m, top: m, bottom: 0 })
-            .corner_radius(egui::CornerRadius { nw: raio, ne: raio, sw: 0, se: 0 });
+            .corner_radius(egui::CornerRadius { nw, ne: raio, sw: 0, se: 0 });
         egui::Panel::top("faixa-nucleo").show_separator_line(false).frame(moldura).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.set_height(32.0);
@@ -1445,7 +1461,7 @@ impl Colmeia {
             ui.set_height(34.0);
             let perfil = self.perfil.as_ref().map(|p| p.nome.clone()).unwrap_or_default();
             let workspace_da_lousa = match self.tela {
-                Tela::Lousa(ws) | Tela::Conhecimento(ws) | Tela::Rotinas(ws) => {
+                Tela::Lousa(ws) | Tela::Conhecimento(ws) | Tela::Rotinas(ws) | Tela::Arquivos(ws) => {
                     self.modelo.projetos.iter().find(|p| p.workspace_id == ws).map(|p| p.workspace.clone())
                 }
                 _ => None,
@@ -1484,13 +1500,14 @@ impl Colmeia {
                     ir = Some(Escopo::Perfil);
                 }
                 if migalha(ui, &ws)
-                    && let Tela::Lousa(id) | Tela::Conhecimento(id) | Tela::Rotinas(id) = self.tela
+                    && let Tela::Lousa(id) | Tela::Conhecimento(id) | Tela::Rotinas(id) | Tela::Arquivos(id) = self.tela
                 {
                     ir = Some(Escopo::Workspace(id));
                 }
                 let pagina = match self.tela {
                     Tela::Conhecimento(_) => "Conhecimento",
                     Tela::Rotinas(_) => "Rotinas",
+                    Tela::Arquivos(_) => "Arquivos",
                     _ => "Lousa",
                 };
                 ui.label(texto_forte(pagina, 15.0).color(p.texto));
@@ -1600,7 +1617,7 @@ impl Colmeia {
         });
         if let Some(escopo) = ir {
             // Da lousa e dos bancos volta ao quadro; o registro só troca o escopo.
-            if matches!(self.tela, Tela::Lousa(_) | Tela::Conhecimento(_) | Tela::Rotinas(_) | Tela::Banco) {
+            if matches!(self.tela, Tela::Lousa(_) | Tela::Conhecimento(_) | Tela::Rotinas(_) | Tela::Arquivos(_) | Tela::Banco) {
                 self.tela = Tela::Quadro;
             }
             self.mudar_escopo(escopo);
@@ -2203,8 +2220,10 @@ impl Colmeia {
             Tela::Lousa(ws) => lateral::Lugar::Lousa(ws),
             Tela::Conhecimento(ws) => lateral::Lugar::Conhecimento(ws),
             Tela::Rotinas(ws) => lateral::Lugar::Rotinas(ws),
+            Tela::Arquivos(ws) => lateral::Lugar::Arquivos(ws),
             Tela::Banco => lateral::Lugar::Banco,
-            Tela::Quadro | Tela::Conversas | Tela::Registro(_) | Tela::Entrada(_) => lateral::Lugar::Quadro,
+            Tela::Conversas => lateral::Lugar::Conversas(self.conversas.escolhida),
+            Tela::Quadro | Tela::Registro(_) | Tela::Entrada(_) => lateral::Lugar::Quadro,
         };
         let vista = lateral::Vista {
             projetos: &self.modelo.projetos,
@@ -2263,6 +2282,18 @@ impl Colmeia {
                     self.tela = Tela::Rotinas(ws);
                     self.abelha.resumo_aberto = false;
                     self.filtro = None;
+                }
+                Acao::Arquivos(ws) => {
+                    self.tela = Tela::Arquivos(ws);
+                    self.abelha.resumo_aberto = false;
+                }
+                Acao::NovaTarefa(projeto) => self.nova_tarefa_no_projeto(projeto),
+                Acao::Conversas(tarefa) => {
+                    if let Some(t) = tarefa {
+                        self.conversas.escolher(t);
+                    }
+                    self.tela = Tela::Conversas;
+                    self.abelha.resumo_aberto = false;
                 }
                 Acao::EditarWorkspace(ws) => {
                     if let Some(p) = self.modelo.projetos.iter().find(|p| p.workspace_id == ws) {
@@ -2572,6 +2603,17 @@ impl Colmeia {
                 // A captura sairia com outra aba no lugar do terminal.
                 let agora = ctx.input(|i| i.time);
                 self.avisar(TipoAviso::Alerta, "Volte à aba Terminal para capturar", agora);
+            }
+        }
+        // Na tela Arquivos do workspace, as mesmas buscas da aba.
+        if let Tela::Arquivos(ws) = self.tela
+            && let Some(a) = self.arquivos_ws.get_mut(&ws)
+        {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::P)) {
+                a.focar_nome();
+            }
+            if atalho(Key::F) {
+                a.focar_texto();
             }
         }
         // Na tarefa: Ctrl+1…6 trocam a aba; Ctrl+Shift+Q a Lousa e
@@ -3469,12 +3511,13 @@ impl eframe::App for Colmeia {
         let resumo =
             quadro::resumir(self.modelo.tarefas.iter().filter(|t| no_escopo.contains(&t.projeto_id) && filtro.is_none_or(|b| t.branch == b)), &self.terminais);
 
-        // O conteúdo vai num cartão solto da janela, à direita da barra
-        // lateral (o trilho e, aberto, o painel do workspace).
+        // O conteúdo vai num cartão solto da janela, encostado no trilho;
+        // aberto, o painel do workspace é a parte esquerda do cartão.
         self.lateral.com_conteudo(!self.modelo.projetos.is_empty() || matches!(self.tela, Tela::Banco));
         let largura = self.lateral.largura(&ctx);
+        // `cartao` é a parte do conteúdo; o desenho vai do trilho até a borda.
         let cartao = tema::rect_cartao_principal(janela, largura);
-        tema::cartao_principal(ui.painter(), cartao);
+        tema::cartao_principal(ui.painter(), tema::rect_cartao_principal(janela, lateral::TRILHO));
 
         let mut saida = lateral::Saida::default();
         egui::Panel::left("lateral")
@@ -3551,7 +3594,9 @@ impl eframe::App for Colmeia {
                     let area = ui.available_rect_before_wrap();
                     let pode = self.pode_mudar();
                     let altura_caixa = self.compositor.altura();
-                    let saida = self.conversas.mostrar(ui, area, &self.modelo.tarefas, &no_escopo, rotulos.as_ref(), pode, altura_caixa, agora);
+                    // Com o painel da barra lateral aberto, a lista das conversas é a dele.
+                    let com_lista = !self.lateral.painel_visivel(ui.ctx());
+                    let saida = self.conversas.mostrar(ui, area, &self.modelo.tarefas, &no_escopo, rotulos.as_ref(), pode, altura_caixa, agora, com_lista);
                     acoes_conversas = saida.acoes;
                     // A caixa de mensagem é a do painel da tarefa, no lugar que a aba deu.
                     if let Some(caixa) = saida.caixa
@@ -3617,6 +3662,7 @@ impl eframe::App for Colmeia {
                         None => self.tela = Tela::Quadro,
                     }
                 }
+                Tela::Arquivos(ws) => self.tela_arquivos(ui, ws, agora),
                 Tela::Rotinas(ws) => match self.modelo.projetos.iter().find(|p| p.workspace_id == ws) {
                     Some(primeiro) => {
                         let cx = rotinas::Contexto { nome: &primeiro.workspace, versao: self.modelo.versao_rotinas, pode: self.pode_mudar() };

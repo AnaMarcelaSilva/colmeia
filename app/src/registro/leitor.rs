@@ -59,6 +59,10 @@ pub(crate) enum Pedido {
     ApagarAssunto(i64),
     EscreverTexto(i64),
     GerarTexto(i64),
+    /// Escrever a frase e os cartões da tarefa no painel.
+    EditarMontagem(i64),
+    SalvarMontagem,
+    CancelarMontagem,
 }
 
 /// Como a pauta aparece.
@@ -100,7 +104,7 @@ pub(super) fn topico(s: &api::Slide) -> &str {
 }
 
 /// A frase da tarefa: a da montagem, senão a nota, senão o estado.
-fn frase_do(s: &api::Slide) -> String {
+pub(super) fn frase_do(s: &api::Slide) -> String {
     if let Some(m) = s.montagem.as_ref().filter(|m| !m.frase.trim().is_empty()) {
         return m.frase.trim().to_string();
     }
@@ -427,6 +431,8 @@ impl Registro {
             cima = format!("{cima} · montando com IA…");
         } else if s.montagem.as_ref().is_some_and(|m| m.com_ia()) {
             cima = format!("{cima} · montada com IA");
+        } else if s.montagem.as_ref().is_some_and(|m| m.sua()) {
+            cima = format!("{cima} · escrita por você");
         }
         pintor.text(linha.left_center(), egui::Align2::LEFT_CENTER, cima, FontId::proportional(12.5 * e), p.suave);
         if s.apresentada {
@@ -476,15 +482,32 @@ impl Registro {
         let corpo = Rect::from_min_max(ui.cursor().left_top(), pos2(interno.right(), interno.bottom() - altura_acoes));
         let imagens = imagens_do_slide(s);
         let mut filho = ui.new_child(egui::UiBuilder::new().max_rect(corpo).layout(egui::Layout::top_down(egui::Align::Min)));
+        let editando = acoes && self.edicao_montagem.as_ref().is_some_and(|m| m.tarefa == s.tarefa_id);
         egui::ScrollArea::vertical().id_salt(("painel-leitor", s.tarefa_id)).auto_shrink(false).show(&mut filho, |ui| {
             let largura = ui.available_width() - comum::MARGEM_ROLAGEM;
             // Com imagem, a galeria fica ao lado do texto quando cabe.
             let lado_a_lado = !imagens.is_empty() && largura >= 900.0 * e;
             let largura_texto = if lado_a_lado { largura - 24.0 * e - (largura * 0.42).min(560.0 * e) } else { largura };
+            if editando {
+                let fim = self.montagem_em_edicao(ui, largura_texto, &mut pedidos);
+                ui.add_space(8.0);
+                let _ = fim;
+                return;
+            }
             let frase = frase_do(s);
             let g = ui.painter().layout(frase, FontId::proportional(16.0 * e), p.texto, largura_texto.min(760.0 * e));
-            let (r, _) = ui.allocate_exact_size(vec2(largura, g.size().y), Sense::hover());
+            let (r, resposta) = ui.allocate_exact_size(vec2(largura_texto, g.size().y), if acoes { Sense::click() } else { Sense::hover() });
             ui.painter().galley(r.left_top(), g, p.texto);
+            // Na página, o texto se edita no lugar: o lápis aparece com o mouse.
+            if acoes && op.conectado && !s.removida {
+                let resposta = resposta.on_hover_cursor(egui::CursorIcon::Text).on_hover_text("Escrever a frase e as seções");
+                if resposta.hovered() {
+                    tema::desenhar_icone(ui.painter(), pos2(r.right() - 10.0, r.top() + 9.0), Icone::Lapis, p.suave);
+                }
+                if resposta.clicked() {
+                    pedidos.push(Pedido::EditarMontagem(s.tarefa_id));
+                }
+            }
             ui.add_space(12.0 * e);
             let topo_cartoes = ui.cursor().top();
             let x_cartoes = ui.cursor().left();
@@ -530,8 +553,24 @@ impl Registro {
             if tema::botao_principal(&mut barra, rotulo, op.conectado).clicked() {
                 pedidos.push(Pedido::Visto(s.tarefa_id, !s.apresentada));
             }
-            if tema::botao_secundario_com(&mut barra, "Editar a nota", op.conectado && !s.removida).clicked() {
-                pedidos.push(Pedido::Clique(frase::Clique::Editar, s.tarefa_id));
+            if editando {
+                let salvando = self.edicao_montagem.as_ref().is_some_and(|m| m.salvando);
+                if tema::botao_secundario_com(&mut barra, if salvando { "Salvando…" } else { "Salvar o texto" }, !salvando).clicked() {
+                    pedidos.push(Pedido::SalvarMontagem);
+                }
+                if tema::botao_secundario_com(&mut barra, "Cancelar", !salvando).clicked() {
+                    pedidos.push(Pedido::CancelarMontagem);
+                }
+            } else {
+                if tema::botao_secundario_com(&mut barra, "Escrever o texto", op.conectado && !s.removida)
+                    .on_hover_text("A frase e as seções desta tarefa na reunião, do seu jeito")
+                    .clicked()
+                {
+                    pedidos.push(Pedido::EditarMontagem(s.tarefa_id));
+                }
+                if tema::botao_secundario_com(&mut barra, "Editar a nota", op.conectado && !s.removida).clicked() {
+                    pedidos.push(Pedido::Clique(frase::Clique::Editar, s.tarefa_id));
+                }
             }
             if tema::botao_secundario_com(&mut barra, "Abrir a tarefa", !s.removida).clicked() {
                 pedidos.push(Pedido::Clique(frase::Clique::AbrirTarefa, s.tarefa_id));
@@ -612,8 +651,84 @@ impl Registro {
     }
 }
 
-/// Um cartão da montagem: o título em caixa alta e o texto com os itens.
-/// Devolve o fundo.
+impl Registro {
+    /// A frase e os cartões em edição, no lugar deles: a frase numa caixa,
+    /// cada seção com o título e o texto, "Tirar" em cada uma e "+ Seção"
+    /// no fim. Ctrl+Enter salva, Esc desfaz. Devolve o fundo.
+    fn montagem_em_edicao(&mut self, ui: &mut egui::Ui, largura: f32, pedidos: &mut Vec<Pedido>) -> f32 {
+        let p = cores();
+        let ctx = ui.ctx().clone();
+        let Some(m) = self.edicao_montagem.as_mut() else { return ui.cursor().top() };
+        let tarefa = m.tarefa;
+        let id_frase = Id::new(("montagem-frase", tarefa));
+        ui.set_width(largura);
+        ui.spacing_mut().item_spacing.y = 6.0;
+        ui.label(egui::RichText::new("A FRASE").font(tema::fonte_secao()).color(p.suave));
+        let campo = tema::campo_mensagem(ui, &mut m.frase, 3, 160.0, id_frase, m.salvando);
+        if std::mem::take(&mut m.focar) {
+            campo.request_focus();
+        }
+        ui.add_space(8.0);
+        let mut tirar = None;
+        let n = m.cartoes.len();
+        for (i, (titulo, texto)) in m.cartoes.iter_mut().enumerate() {
+            egui::Frame::new()
+                .fill(Color32::from_white_alpha(6))
+                .stroke(Stroke::new(1.0, p.borda))
+                .corner_radius(CornerRadius::same(tema::RAIO_CARTAO))
+                .inner_margin(egui::Margin::same(12))
+                .show(ui, |ui| {
+                    ui.set_width(largura - 24.0);
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.horizontal(|ui| {
+                        let campo = egui::TextEdit::singleline(titulo)
+                            .id(Id::new(("montagem-titulo", tarefa, i)))
+                            .font(forte(12.5))
+                            .hint_text("Título da seção")
+                            .desired_width(ui.available_width() - 60.0)
+                            .char_limit(120)
+                            .interactive(!m.salvando);
+                        ui.add(campo);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if tema::link_com(ui, "Tirar", !m.salvando).clicked() {
+                                tirar = Some(i);
+                            }
+                        });
+                    });
+                    tema::campo_mensagem(ui, texto, 3, 220.0, Id::new(("montagem-texto", tarefa, i)), m.salvando);
+                });
+            if i + 1 < n {
+                ui.add_space(2.0);
+            }
+        }
+        if let Some(i) = tirar {
+            m.cartoes.remove(i);
+        }
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if tema::botao_secundario_com(ui, "+ Seção", !m.salvando).clicked() {
+                m.cartoes.push((String::new(), String::new()));
+            }
+            ui.label(egui::RichText::new("Ctrl+Enter salva · Esc desfaz · comece a linha com - para fazer itens").color(p.suave).size(11.5));
+        });
+        if let Some(aviso) = &m.aviso {
+            ui.label(egui::RichText::new(aviso).color(p.erro).size(12.5));
+        }
+        // As teclas valem com o foco em qualquer campo da edição.
+        let foco = ctx.memory(|mem| mem.focused()).is_some_and(|f| f == id_frase || (0..n).any(|i| f == Id::new(("montagem-titulo", tarefa, i)) || f == Id::new(("montagem-texto", tarefa, i))));
+        if foco && !m.salvando {
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                pedidos.push(Pedido::CancelarMontagem);
+            } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Enter)) {
+                pedidos.push(Pedido::SalvarMontagem);
+            }
+        }
+        ui.cursor().top()
+    }
+}
+
+/// Um cartão da montagem: o título em caixa alta e o texto com os itens,
+/// com a mesma folga em cima e embaixo. Devolve o fundo.
 fn cartao(ui: &mut egui::Ui, pos: egui::Pos2, largura: f32, c: &api::Cartao, e: f32) -> f32 {
     let p = cores();
     let falta = c.titulo.eq_ignore_ascii_case("falta");
@@ -632,23 +747,26 @@ fn cartao(ui: &mut egui::Ui, pos: egui::Pos2, largura: f32, c: &api::Cartao, e: 
     // vírgula) não se repete.
     let titulo = c.titulo.trim();
     let com_titulo = !titulo.is_empty() && !c.texto.trim().to_lowercase().starts_with(&titulo.to_lowercase());
-    let altura_titulo = if com_titulo { 18.0 * e } else { 0.0 };
-    let altura = 10.0 * e + altura_titulo + nota.altura + 10.0 * e;
+    // A margem é uma só (12) em volta; o título ocupa a linha dele e um
+    // vão de 6 até o texto.
+    let margem = 12.0 * e;
+    let altura_titulo = if com_titulo { 14.0 * e + 6.0 * e } else { 0.0 };
+    let altura = margem + altura_titulo + nota.altura + margem;
     let r = Rect::from_min_size(pos, vec2(largura, altura));
     let (fundo, borda) = if falta { (p.erro.gamma_multiply(0.08), p.erro.gamma_multiply(0.3)) } else { (Color32::from_white_alpha(6), p.borda) };
-    ui.painter().rect(r, CornerRadius::same(10), fundo, Stroke::new(1.0, borda), StrokeKind::Inside);
+    ui.painter().rect(r, CornerRadius::same(tema::RAIO_CARTAO), fundo, Stroke::new(1.0, borda), StrokeKind::Inside);
     let x = r.left() + 14.0 * e;
     if com_titulo {
         texto_cortado(
             ui.painter(),
-            pos2(x, r.top() + 9.0 * e),
+            pos2(x, r.top() + margem + 7.0 * e),
             &titulo.to_uppercase(),
             forte(11.0 * e),
             if falta { p.erro } else { p.suave },
             largura - 28.0 * e,
         );
     }
-    nota.pintar(ui.painter(), pos2(x, r.top() + 10.0 * e + altura_titulo));
+    nota.pintar(ui.painter(), pos2(x, r.top() + margem + altura_titulo));
     ui.allocate_rect(r, Sense::hover());
     r.bottom()
 }

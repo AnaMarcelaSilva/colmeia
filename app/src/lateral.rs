@@ -1,26 +1,28 @@
 //! A barra lateral: o trilho com os workspaces em quadrados e, ao lado, o
-//! painel flutuante do workspace aberto, com os projetos (uma linha fechado,
-//! um cartão aberto, com as tarefas em andamento e as bolinhas dos agentes);
+//! painel do workspace aberto, encaixado no cartão do conteúdo (ele é a
+//! parte esquerda do cartão, com um fio entre os dois), com os projetos (uma linha fechado,
+//! um cartão aberto, com as tarefas em andamento e as bolinhas dos agentes)
+//! e, abaixo deles, as conversas do workspace (as tarefas com agente);
 //! no pé dele, a abelha e o uso. A barra
 //! só mostra e pede: o que é clicado volta como `Acao` para a tela principal.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use eframe::egui::{self, Align, Color32, CornerRadius, FontId, Id, Layout, Rect, RectAlign, Response, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
 
 use crate::Escopo;
 use crate::abelha::{self, Abelha};
 use crate::api;
+use crate::conversas;
 use crate::dados::{AgenteTela, Coluna, Projeto, Tarefa};
 use crate::tema::{self, EstadoVisual, Icone, cores};
 
 /// Largura do trilho.
 pub const TRILHO: f32 = 64.0;
 /// Largura do painel (a menor, que é também a padrão; a borda direita
-/// arrasta até `PAINEL_MAX`) e o vão até o cartão do conteúdo.
+/// arrasta até `PAINEL_MAX`).
 const PAINEL: f32 = 292.0;
 const PAINEL_MAX: f32 = 560.0;
-const VAO: f32 = 10.0;
 /// Abrir e recolher o painel: curto, e só o tempo da transição pede quadros.
 const ANIMACAO_PAINEL: f32 = 0.2;
 /// As linhas da árvore têm altura fixa: a altura de um ramo aberto se sabe
@@ -60,6 +62,10 @@ pub enum Lugar {
     Conhecimento(i64),
     /// As rotinas do workspace.
     Rotinas(i64),
+    /// Os arquivos dos projetos do workspace.
+    Arquivos(i64),
+    /// A tela das conversas, com a tarefa escolhida (ou nenhuma).
+    Conversas(Option<i64>),
     Banco,
 }
 
@@ -110,11 +116,17 @@ pub enum Acao {
     Conhecimento(i64),
     /// As rotinas do workspace.
     Rotinas(i64),
+    /// Os arquivos dos projetos do workspace.
+    Arquivos(i64),
+    /// A tela das conversas, já na tarefa clicada (ou só a tela).
+    Conversas(Option<i64>),
     /// O nome e a imagem do workspace.
     EditarWorkspace(i64),
     Bancos,
     /// Novo projeto já no workspace dado; `None` começa num workspace novo.
     NovoProjeto(Option<i64>),
+    /// O "+" de um projeto: uma tarefa nova já nele.
+    NovaTarefa(i64),
     RemoverProjeto {
         id: i64,
         nome: String,
@@ -245,6 +257,8 @@ pub struct Lateral {
     uso_de: Option<(i64, u64, i64)>,
     /// A largura do painel que você escolheu arrastando a borda.
     largura_painel: f32,
+    /// O que você digitou na busca das conversas do painel.
+    busca_conversas: String,
 }
 
 impl Default for Lateral {
@@ -260,6 +274,7 @@ impl Default for Lateral {
             uso: Uso::default(),
             uso_de: None,
             largura_painel: ler_largura().unwrap_or(PAINEL),
+            busca_conversas: String::new(),
         }
     }
 }
@@ -342,11 +357,11 @@ impl Lateral {
         self.aberto && !self.vazio
     }
 
-    /// A largura de agora: o painel entra e sai aos poucos. O cartão
-    /// principal e, aberto, o painel flutuam com o mesmo vão do trilho.
+    /// A largura de agora: o painel entra e sai aos poucos. O cartão do
+    /// conteúdo encosta no trilho; aberto, o painel é a parte esquerda dele.
     pub fn largura(&self, ctx: &egui::Context) -> f32 {
         let janela = ctx.content_rect().width();
-        TRILHO + VAO + self.abertura(ctx) * (largura_que_cabe(self.largura_painel, janela) + VAO)
+        TRILHO + self.abertura(ctx) * largura_que_cabe(self.largura_painel, janela)
     }
 
     /// O painel aparece, ainda que só em parte (abrindo ou recolhendo).
@@ -520,6 +535,9 @@ impl Lateral {
         if !v.demo && botao_do_trilho(&mut ui, Icone::Banco, v.lugar == Lugar::Banco, v.pedidos_banco).on_hover_text("Bancos de dados (Ctrl+Shift+K)").clicked()
         {
             saida.acoes.push(Acao::Bancos);
+        }
+        if !v.demo && botao_do_trilho(&mut ui, Icone::Conversa, matches!(v.lugar, Lugar::Conversas(_)), 0).on_hover_text("Conversas com os agentes").clicked() {
+            saida.acoes.push(Acao::Conversas(None));
         }
         let atalhos = botao_do_trilho(&mut ui, Icone::Teclado, false, 0);
         let atalhos = dica_fora_do_menu(atalhos, "Atalhos");
@@ -714,7 +732,7 @@ impl Lateral {
         let p = cores();
         let t = self.abertura(ui.ctx());
         // Recolhendo, o painel escorrega para baixo do trilho e some.
-        let x = area.left() + TRILHO + VAO - (1.0 - t) * (12.0 + VAO);
+        let x = area.left() + TRILHO - (1.0 - t) * 12.0;
         let largura = largura_que_cabe(self.largura_painel, ui.ctx().content_rect().width());
         let rect = Rect::from_min_max(pos2(x, area.top() + tema::MARGEM_MOLDURA), pos2(x + largura, area.bottom() - tema::MARGEM_MOLDURA));
         self.borda_de_arrastar(ui, rect, t);
@@ -724,7 +742,7 @@ impl Lateral {
         if t < 1.0 {
             ui.multiply_opacity(t);
         }
-        tema::cartao_solto(ui.painter(), rect, p.superficie);
+        tema::painel_encaixado(ui.painter(), rect, p.superficie);
 
         let uso = Rect::from_min_size(pos2(rect.left() + 12.0, rect.bottom() - 12.0 - ALTURA_USO), vec2(rect.width() - 24.0, ALTURA_USO));
         let miolo = Rect::from_min_max(pos2(rect.left() + 10.0, rect.top() + 62.0), pos2(rect.right() - 10.0, uso.top() - 8.0));
@@ -756,7 +774,7 @@ impl Lateral {
             return;
         }
         let p = cores();
-        let pega = Rect::from_min_max(pos2(rect.right() - 3.0, rect.top() + 18.0), pos2(rect.right() + VAO - 2.0, rect.bottom() - 18.0));
+        let pega = Rect::from_min_max(pos2(rect.right() - 4.0, rect.top() + 18.0), pos2(rect.right() + 4.0, rect.bottom() - 18.0));
         let resposta = ui.interact(pega, Id::new("lateral-borda"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
         let janela = ui.ctx().content_rect().width();
         if resposta.dragged() {
@@ -773,7 +791,7 @@ impl Lateral {
         }
         let forca = tema::transicao(ui, Id::new("lateral-borda-fio"), resposta.hovered() || resposta.dragged());
         if forca > 0.0 {
-            let x = rect.right() + VAO / 2.0 - 1.0;
+            let x = rect.right() - 0.5;
             ui.painter().with_clip_rect(ui.ctx().content_rect()).vline(
                 x,
                 (rect.top() + 24.0)..=(rect.bottom() - 24.0),
@@ -887,20 +905,23 @@ impl Lateral {
             if linha.on_hover_text("Textos que o Claude Code escreve do quadro e dos commits, no horário ou quando você manda").clicked() {
                 saida.acoes.push(Acao::Rotinas(grupo.id));
             }
+            let linha = item(ui, "Arquivos", Some(Icone::Pasta), v.lugar == Lugar::Arquivos(grupo.id));
+            if linha.on_hover_text("Os arquivos dos projetos do workspace, só leitura: a árvore, a busca pelo nome e no código").clicked() {
+                saida.acoes.push(Acao::Arquivos(grupo.id));
+            }
             ui.add_space(6.0);
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
             ui.painter().hline(r.x_range().shrink(6.0), r.center().y, Stroke::new(1.0, p.borda));
             ui.add_space(6.0);
         }
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-        ui.painter().text(r.left_center() + vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, "PROJETOS E O QUE ESTÁ RODANDO", tema::fonte_secao(), p.suave);
-
         // Barra de rolagem sólida e fina: aparece sempre que há mais embaixo
-        // e não cobre as contagens à direita.
+        // e não cobre as contagens à direita. Uma rolagem só para os
+        // projetos e as conversas.
         ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
         ui.spacing_mut().scroll.bar_width = 6.0;
         egui::ScrollArea::vertical().id_salt("painel-arvore").auto_shrink([false, true]).show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+            secao(ui, "PROJETOS E O QUE ESTÁ RODANDO");
             for (i, projeto) in grupo.projetos.iter().enumerate() {
                 if i > 0 {
                     ui.add_space(ENTRE_PROJETOS);
@@ -910,7 +931,35 @@ impl Lateral {
             if !v.demo && v.pode && item(ui, "+ Novo projeto", None, false).clicked() {
                 saida.acoes.push(Acao::NovoProjeto((grupo.id != 0).then_some(grupo.id)));
             }
+            self.conversas(ui, grupo, v, saida);
         });
+    }
+
+    /// As conversas do workspace, abaixo dos projetos: o título da seção
+    /// abre a tela delas, cada linha abre a conversa daquela tarefa.
+    fn conversas(&mut self, ui: &mut Ui, grupo: &Grupo, v: &Vista, saida: &mut Saida) {
+        let projetos: HashSet<i64> = grupo.projetos.iter().map(|p| p.id).collect();
+        if v.demo || !v.tarefas.iter().any(|t| projetos.contains(&t.projeto_id) && !t.agentes.is_empty()) {
+            return;
+        }
+        ui.add_space(10.0);
+        let na_tela = matches!(v.lugar, Lugar::Conversas(_));
+        let (rect, resposta) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
+        let resposta = resposta.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("A tela das conversas com os agentes");
+        let cor = tema::cor_animada(ui, resposta.id.with("cor"), na_tela || resposta.hovered(), cores().suave, cores().texto);
+        ui.painter().text(rect.left_center() + vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, "CONVERSAS", tema::fonte_secao(), cor);
+        if resposta.clicked() {
+            saida.acoes.push(Acao::Conversas(None));
+        }
+        let escolhida = match v.lugar {
+            Lugar::Conversas(id) => id,
+            _ => None,
+        };
+        let rotulos: Option<HashMap<i64, String>> =
+            (grupo.projetos.len() > 1).then(|| grupo.projetos.iter().map(|p| (p.id, p.nome.clone())).collect());
+        if let Some(id) = conversas::lista_no_painel(ui, v.tarefas, &projetos, escolhida, &mut self.busca_conversas, rotulos.as_ref()) {
+            saida.acoes.push(Acao::Conversas(Some(id)));
+        }
     }
 
     fn ramo_do_projeto(&mut self, ui: &mut Ui, projeto: &Projeto, v: &Vista, saida: &mut Saida) {
@@ -937,11 +986,11 @@ impl Lateral {
         // Fechado, uma linha simples; aberto, um cartão com o cabeçalho, as
         // tarefas em andamento e o que ficou de fora. No meio da transição o
         // cartão cresce a partir do cabeçalho.
-        let (linha, seta) = if t <= 0.0 {
+        let (linha, seta, mais) = if t <= 0.0 {
             linha_do_projeto(ui, projeto, ativo, tem_filhos, &contagem)
         } else {
             let corpo = andamento.len() as f32 * ALTURA_TAREFA + if resto.is_some() { ALTURA_RESTO } else { 0.0 } + MARGEM_CARTAO * 2.0;
-            let (linha, seta) = cabeca_do_cartao(ui, projeto, ativo, &contagem);
+            let (linha, seta, mais) = cabeca_do_cartao(ui, projeto, ativo, &contagem);
             recolhivel(ui, t, corpo, |ui| {
                 // O fio da árvore desce do quadradinho do projeto e passa
                 // pelos pontos das tarefas; termina no centro da última.
@@ -964,8 +1013,11 @@ impl Lateral {
                     }
                 }
             });
-            (linha, seta)
+            (linha, seta, mais)
         };
+        if mais && v.pode && !v.demo {
+            saida.acoes.push(Acao::NovaTarefa(projeto.id));
+        }
         // A seta ou dois cliques na linha abrem e fecham; o primeiro clique já leva ao quadro.
         if seta.is_some_and(|s| s.clicked()) || (tem_filhos && linha.double_clicked()) {
             self.trocar(No::Projeto(projeto.id), aberto);
@@ -1076,6 +1128,7 @@ fn ir_para_o_workspace(v: &Vista, workspace: i64) -> Option<Acao> {
         Lugar::Lousa(_) => Acao::Lousa(workspace),
         Lugar::Conhecimento(_) => Acao::Conhecimento(workspace),
         Lugar::Rotinas(_) => Acao::Rotinas(workspace),
+        Lugar::Arquivos(_) => Acao::Arquivos(workspace),
         _ => Acao::Escopo(Escopo::Workspace(workspace)),
     })
 }
@@ -1085,8 +1138,8 @@ fn workspace_em_foco(v: &Vista) -> Option<i64> {
     let do_projeto = |id: i64| v.projetos.iter().find(|p| p.id == id).map(|p| p.workspace_id);
     match v.lugar {
         Lugar::Tarefa { id, .. } => v.tarefas.iter().find(|t| t.id == id).and_then(|t| do_projeto(t.projeto_id)),
-        Lugar::Lousa(ws) | Lugar::Conhecimento(ws) | Lugar::Rotinas(ws) => Some(ws),
-        Lugar::Quadro | Lugar::Banco => match v.escopo {
+        Lugar::Lousa(ws) | Lugar::Conhecimento(ws) | Lugar::Rotinas(ws) | Lugar::Arquivos(ws) => Some(ws),
+        Lugar::Quadro | Lugar::Banco | Lugar::Conversas(_) => match v.escopo {
             Escopo::Workspace(w) => Some(w),
             Escopo::Projeto(p) => do_projeto(p),
             Escopo::Perfil => None,
@@ -1199,7 +1252,7 @@ fn fundo_do_item(ui: &Ui, resposta: &Response, rect: Rect, ativo: bool, em_cima:
     let escolhido = tema::transicao(ui, resposta.id.with("ativo"), ativo);
     let forca = escolhido.max(mouse * 0.6);
     if forca > 0.0 {
-        ui.painter().rect_filled(rect, CornerRadius::same(9), realce.gamma_multiply(forca));
+        ui.painter().rect_filled(rect, CornerRadius::same(tema::RAIO_CONTROLE), realce.gamma_multiply(forca));
     }
 }
 
@@ -1312,11 +1365,23 @@ fn canto_do_contador(linha: Rect) -> egui::Pos2 {
 }
 
 /// Item simples do painel (a lousa, o novo projeto).
+/// O título de uma seção do painel, em caixa alta.
+fn secao(ui: &mut Ui, texto: &str) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+    ui.painter().text(r.left_center() + vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, texto, tema::fonte_secao(), cores().suave);
+}
+
 fn item(ui: &mut Ui, texto: &str, icone: Option<Icone>, ativo: bool) -> Response {
     let p = cores();
     let (rect, resposta) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
     let resposta = resposta.on_hover_cursor(egui::CursorIcon::PointingHand);
     fundo_do_item(ui, &resposta, rect, ativo, resposta.hovered());
+    // O item da tela aberta leva a barra de destaque na borda esquerda.
+    let escolhido = tema::transicao(ui, resposta.id.with("barra"), ativo);
+    if escolhido > 0.0 {
+        let barra = Rect::from_min_max(pos2(rect.left() + 2.0, rect.top() + 8.0), pos2(rect.left() + 5.0, rect.bottom() - 8.0));
+        ui.painter().rect_filled(barra, CornerRadius::same(2), p.destaque.gamma_multiply(escolhido));
+    }
     let cor = tema::cor_animada(ui, resposta.id.with("cor"), ativo || resposta.hovered(), p.suave, p.texto);
     // O ícone fica no fio da árvore e o texto na coluna dos nomes dos projetos.
     let x = match icone {
@@ -1404,15 +1469,15 @@ fn quadradinho(pintor: &egui::Painter, centro: egui::Pos2, nome: &str) {
 /// O projeto fechado: o quadradinho com a inicial, o nome e, à direita, um
 /// ponto quando algo pede você (vermelho com erro, âmbar com espera) e um
 /// verde com agente trabalhando. A seta de abrir aparece com o mouse em cima.
-fn linha_do_projeto(ui: &mut Ui, projeto: &Projeto, ativo: bool, tem_filhos: bool, contagem: &Contagem) -> (Response, Option<Response>) {
+fn linha_do_projeto(ui: &mut Ui, projeto: &Projeto, ativo: bool, tem_filhos: bool, contagem: &Contagem) -> (Response, Option<Response>, bool) {
     let p = cores();
     let (rect, resposta) = ui.allocate_exact_size(vec2(ui.available_width(), ALTURA_PROJETO), Sense::click());
     let resposta = resposta.on_hover_cursor(egui::CursorIcon::PointingHand);
     let em_cima = resposta.hovered();
     fundo_do_item(ui, &resposta, rect, ativo, em_cima);
 
+    let (mais, mut direita) = mais_da_linha(ui, rect, resposta.id.with("mais"), em_cima, rect.right() - 8.0);
     let pintor = ui.painter();
-    let mut direita = rect.right() - 12.0;
     if contagem.erro + contagem.espera > 0 {
         pintor.circle_filled(pos2(direita - 3.5, rect.center().y), 3.5, if contagem.erro > 0 { p.erro } else { p.alerta });
         direita -= 15.0;
@@ -1439,14 +1504,34 @@ fn linha_do_projeto(ui: &mut Ui, projeto: &Projeto, ativo: bool, tem_filhos: boo
     let x = rect.left() + X_NOME;
     let nome = tema::cortar(ui.painter(), &projeto.nome, egui::TextFormat::simple(fonte, cor), (direita - 6.0 - x).max(24.0), 1, false);
     ui.painter().galley(pos2(x, rect.center().y - nome.size().y / 2.0), nome, cor);
-    (resposta, seta)
+    (resposta, seta, mais)
+}
+
+/// O "+" de uma tarefa nova no projeto, no fim da linha dele: aparece com
+/// o mouse em cima da linha. Devolve se foi clicado e o x livre à esquerda.
+fn mais_da_linha(ui: &mut Ui, rect: Rect, id: Id, em_cima: bool, direita: f32) -> (bool, f32) {
+    let p = cores();
+    let area = Rect::from_center_size(pos2(direita - 10.0, rect.center().y), vec2(20.0, 20.0));
+    let r = ui.interact(area, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let mostra = tema::transicao(ui, id.with("mostra"), em_cima || r.hovered());
+    if mostra > 0.0 {
+        if r.hovered() {
+            ui.painter().rect_filled(area, CornerRadius::same(tema::RAIO_ETIQUETA), p.realce.gamma_multiply(mostra));
+        }
+        // Um "+" de duas linhas (o ícone Mais é o das reticências).
+        let c = area.center();
+        let cor = p.suave.gamma_multiply(mostra);
+        ui.painter().line_segment([c + vec2(-4.5, 0.0), c + vec2(4.5, 0.0)], Stroke::new(1.5, cor));
+        ui.painter().line_segment([c + vec2(0.0, -4.5), c + vec2(0.0, 4.5)], Stroke::new(1.5, cor));
+    }
+    (r.on_hover_text("Nova tarefa neste projeto").clicked(), direita - 24.0)
 }
 
 /// O cabeçalho do projeto aberto: a mesma linha do projeto fechado (o
 /// quadradinho, o nome no mesmo lugar e o realce dos outros itens), com a
 /// etiqueta da situação e a seta de fechar à direita. Não há cartão: as
 /// tarefas descem pelo fio da árvore.
-fn cabeca_do_cartao(ui: &mut Ui, projeto: &Projeto, ativo: bool, contagem: &Contagem) -> (Response, Option<Response>) {
+fn cabeca_do_cartao(ui: &mut Ui, projeto: &Projeto, ativo: bool, contagem: &Contagem) -> (Response, Option<Response>, bool) {
     let p = cores();
     let (rect, resposta) = ui.allocate_exact_size(vec2(ui.available_width(), ALTURA_CABECA), Sense::click());
     let resposta = resposta.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1455,10 +1540,11 @@ fn cabeca_do_cartao(ui: &mut Ui, projeto: &Projeto, ativo: bool, contagem: &Cont
 
     let seta = seta_do_ramo(ui, rect, rect.width() - 30.0, true, resposta.id.with("seta"));
     desenhar_seta(ui, &seta, true, 1.0);
+    let (mais, direita) = mais_da_linha(ui, rect, resposta.id.with("mais"), em_cima, rect.right() - 30.0);
     let (texto, cor, com_fundo) = contagem.etiqueta();
     let fonte = tema::fonte_etiqueta();
     let largura_etiqueta = ui.painter().layout_no_wrap(texto.clone(), fonte.clone(), cor).size().x + if com_fundo { 12.0 } else { 0.0 };
-    let x_etiqueta = rect.right() - 32.0 - largura_etiqueta;
+    let x_etiqueta = direita - 4.0 - largura_etiqueta;
     if com_fundo {
         tema::etiqueta(ui.painter(), pos2(x_etiqueta, rect.center().y - 9.5), &texto, fonte, cor);
     } else {
@@ -1481,7 +1567,7 @@ fn cabeca_do_cartao(ui: &mut Ui, projeto: &Projeto, ativo: bool, contagem: &Cont
     let cor = tema::cor_animada(ui, resposta.id.with("cor"), ativo || em_cima, tema::misturar(p.suave, p.texto, 0.8), p.texto);
     let nome = tema::cortar(ui.painter(), &projeto.nome, egui::TextFormat::simple(tema::forte(13.5), cor), (x_livre - 8.0 - x).max(24.0), 1, false);
     ui.painter().galley(pos2(x, rect.center().y - nome.size().y / 2.0), nome, cor);
-    (resposta, Some(seta))
+    (resposta, Some(seta), mais)
 }
 
 /// A bolinha de um agente: a inicial da ferramenta com o anel na cor do

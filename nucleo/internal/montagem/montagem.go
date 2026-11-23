@@ -45,6 +45,8 @@ const (
 	// Origens de uma montagem.
 	OrigemSimples  = "simples"
 	OrigemMontador = "montador"
+	// A editada na tela: nada a troca sozinho, só o remontar pedido pela tela.
+	OrigemSua = "sua"
 )
 
 // Prazo para o montador responder (os testes encurtam).
@@ -65,8 +67,8 @@ type Montagem struct {
 	Topico   string   `json:"topico"`
 	Frase    string   `json:"frase"`
 	Cartoes  []Cartao `json:"cartoes"`
-	// Origem: simples ou montador. Base é o resumo da entrada que a gerou:
-	// a mesma base não é montada de novo.
+	// Origem: simples, montador ou sua (editada na tela). Base é o resumo
+	// da entrada que a gerou: a mesma base não é montada de novo.
 	Origem    string `json:"origem"`
 	Base      string `json:"base,omitempty"`
 	MontadaEm string `json:"montada_em"`

@@ -430,14 +430,10 @@ pub fn mostrar(ui: &mut egui::Ui, estado: &mut Quadro, tarefas: &mut Vec<Tarefa>
 #[derive(Clone, Copy)]
 struct Arrastando(i64);
 
-/// A coluna sem cartões: uma caixa tracejada com o que costuma entrar nela.
+/// A coluna sem cartões: um fundo leve, sem borda, com o que costuma entrar nela.
 fn coluna_vazia(pintor: &egui::Painter, rect: Rect, texto: &str) {
     let p = cores();
-    let r = rect.shrink(0.5);
-    let caminho = vec![r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
-    for forma in egui::Shape::dashed_line(&caminho, Stroke::new(1.0, p.borda), 5.0, 4.0) {
-        pintor.add(forma);
-    }
+    pintor.rect_filled(rect, CornerRadius::same(tema::RAIO_CARTAO), p.realce.gamma_multiply(0.35));
     let galeria = tema::cortar(pintor, texto, egui::TextFormat::simple(FontId::proportional(12.5), p.suave), rect.width() - 28.0, 3, false);
     pintor.galley(rect.center() - galeria.size() / 2.0, galeria, p.suave);
 }

@@ -16,7 +16,7 @@ use eframe::egui::{self, CornerRadius, FontId, Key, Rect, RichText, Sense, Strok
 use super::{CLARAO, Colmeia, Pedido, RespostaNavegador, TITULO_MINIMO, Tela, cartao_de_fim};
 use crate::compositor::Compositor;
 use crate::dados::{AgenteTela, Coluna};
-use crate::tema::{self, EstadoVisual, cores, texto_forte};
+use crate::tema::{self, EstadoVisual, TipoAviso, cores, texto_forte};
 use crate::{api, arquivos, descricao, gaveta, sistema, terminal};
 
 /// Altura da fileira das fichas dos agentes.
@@ -114,7 +114,7 @@ impl Colmeia {
             Aba::Arquivos => match self.abas_arquivos.get_mut(&id) {
                 Some(a) => a.ao_abrir(ctx),
                 None => {
-                    self.abas_arquivos.insert(id, arquivos::AbaArquivos::nova(ctx, id));
+                    self.abas_arquivos.insert(id, arquivos::AbaArquivos::nova(ctx, api::Origem::Tarefa(id)));
                 }
             },
             Aba::Descricao => {
@@ -667,24 +667,57 @@ impl Colmeia {
         }
     }
 
-    /// A aba Arquivos: árvore e busca por nome, o arquivo ou o diff, a busca por texto.
+    /// A aba Arquivos: a árvore e a busca, o arquivo ou o diff. Os lugares:
+    /// a pasta da tarefa (a cópia, quando ela tem uma) e o projeto inteiro;
+    /// com outros projetos no workspace, eles também.
     fn aba_arquivos(&mut self, ui: &mut egui::Ui, id: i64, pasta: &str, agora: f64) {
         let ctx = ui.ctx().clone();
         let area = ui.available_rect_before_wrap();
         self.ancora_aviso = Some(area.center_bottom() - vec2(0.0, 16.0));
         let editor = self.editor;
-        let aba = self.abas_arquivos.entry(id).or_insert_with(|| arquivos::AbaArquivos::nova(&ctx, id));
-        let pedido = aba.mostrar(ui, area, pasta, editor.map(|(nome, _)| nome));
+        let lugares = self.lugares_da_tarefa(id, pasta);
+        let aba = self.abas_arquivos.entry(id).or_insert_with(|| arquivos::AbaArquivos::nova(&ctx, api::Origem::Tarefa(id)));
+        let pedido = aba.mostrar(ui, area, &lugares, editor.map(|(nome, _)| nome));
         ui.allocate_rect(area, Sense::hover());
+        self.tratar_pedido_gaveta(pedido, Some(id), &ctx, agora);
+    }
+
+    fn lugares_da_tarefa(&self, id: i64, pasta: &str) -> Vec<arquivos::Lugar> {
+        let Some(t) = self.modelo.tarefas.iter().find(|t| t.id == id) else {
+            return vec![arquivos::Lugar { origem: api::Origem::Tarefa(id), nome: "Esta tarefa".into(), pasta: pasta.to_string() }];
+        };
+        let mut lugares = Vec::new();
+        let projeto = self.modelo.projetos.iter().find(|p| p.id == t.projeto_id);
+        if t.em_copia {
+            lugares.push(arquivos::Lugar { origem: api::Origem::Tarefa(id), nome: "Esta tarefa (a cópia dela)".into(), pasta: pasta.to_string() });
+            if let Some(p) = projeto {
+                lugares.push(arquivos::Lugar { origem: api::Origem::Projeto(p.id), nome: format!("{} inteiro", p.nome), pasta: p.caminho.clone() });
+            }
+        } else {
+            let nome = projeto.map(|p| p.nome.clone()).unwrap_or_else(|| "Esta tarefa".into());
+            lugares.push(arquivos::Lugar { origem: api::Origem::Tarefa(id), nome, pasta: pasta.to_string() });
+        }
+        if let Some(p) = projeto {
+            for outro in self.modelo.projetos.iter().filter(|o| o.workspace_id == p.workspace_id && o.id != p.id) {
+                lugares.push(arquivos::Lugar { origem: api::Origem::Projeto(outro.id), nome: outro.nome.clone(), pasta: outro.caminho.clone() });
+            }
+        }
+        lugares
+    }
+
+    /// O que a árvore e o arquivo pedem: abrir a pasta ou o arquivo no
+    /// sistema, no editor ou no navegador, e citar um trecho (na tarefa vai
+    /// para a caixa de mensagem; fora dela, para a área de transferência).
+    pub(super) fn tratar_pedido_gaveta(&mut self, pedido: Option<gaveta::PedidoGaveta>, tarefa: Option<i64>, ctx: &egui::Context, agora: f64) {
         match pedido {
             None => {}
-            Some(gaveta::PedidoGaveta::AbrirPasta) => {
-                if let Err(e) = sistema::abrir_pasta(pasta) {
+            Some(gaveta::PedidoGaveta::AbrirPasta(pasta)) => {
+                if let Err(e) = sistema::abrir_pasta(&pasta) {
                     self.erro(format!("Não consegui abrir a pasta: {e}"), agora);
                 }
             }
             Some(gaveta::PedidoGaveta::AbrirNoEditor(arquivo, linha)) => {
-                if let Some((nome, comando)) = editor
+                if let Some((nome, comando)) = self.editor
                     && let Err(e) = sistema::abrir_na_linha(comando, &arquivo, linha)
                 {
                     self.erro(format!("Não consegui abrir no {nome}: {e}"), agora);
@@ -696,16 +729,60 @@ impl Colmeia {
                 }
             }
             // A citação vai para a caixa de mensagem, no Terminal.
-            Some(gaveta::PedidoGaveta::Citar(texto)) => {
-                self.compositor.citar(&texto);
-                self.mudar_aba(id, Aba::Terminal, &ctx);
-            }
+            Some(gaveta::PedidoGaveta::Citar(texto)) => match tarefa {
+                Some(id) => {
+                    self.compositor.citar(&texto);
+                    self.mudar_aba(id, Aba::Terminal, ctx);
+                }
+                None => {
+                    ctx.copy_text(texto);
+                    self.avisar(TipoAviso::Neutro, "Trecho copiado", agora);
+                }
+            },
             Some(gaveta::PedidoGaveta::AbrirLink(endereco)) => {
                 if let Err(e) = sistema::abrir_link(&endereco) {
                     self.erro(format!("Não consegui abrir o navegador: {e}"), agora);
                 }
             }
         }
+    }
+
+    /// A tela Arquivos do workspace: os projetos dele como lugares, a
+    /// mesma aba da tarefa (sem o GitHub, que é da branch da tarefa).
+    pub(super) fn tela_arquivos(&mut self, ui: &mut egui::Ui, ws: i64, agora: f64) {
+        let p = cores();
+        let ctx = ui.ctx().clone();
+        let lugares: Vec<arquivos::Lugar> = self
+            .modelo
+            .projetos
+            .iter()
+            .filter(|pr| pr.workspace_id == ws)
+            .map(|pr| arquivos::Lugar { origem: api::Origem::Projeto(pr.id), nome: pr.nome.clone(), pasta: pr.caminho.clone() })
+            .collect();
+        let Some(primeiro) = lugares.first().cloned() else {
+            // O workspace saiu (o último projeto foi removido).
+            self.tela = Tela::Quadro;
+            return;
+        };
+        let nome = self.modelo.projetos.iter().find(|pr| pr.workspace_id == ws).map(|pr| pr.workspace.clone()).unwrap_or_default();
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.add_space(4.0);
+            ui.label(texto_forte("Arquivos", 19.0).color(p.texto));
+            ui.add_space(6.0);
+            ui.label(RichText::new(format!("Os projetos de {nome}, só leitura. Para mexer, abra no editor.")).size(13.0).color(p.suave));
+        });
+        ui.add_space(10.0);
+        let area = ui.available_rect_before_wrap();
+        self.ancora_aviso = Some(area.center_bottom() - vec2(0.0, 16.0));
+        let editor = self.editor;
+        let aba = self.arquivos_ws.entry(ws).or_insert_with(|| arquivos::AbaArquivos::nova(&ctx, primeiro.origem));
+        if !lugares.iter().any(|l| l.origem == aba.origem()) {
+            aba.trocar(&ctx, primeiro.origem);
+        }
+        let pedido = aba.mostrar(ui, area, &lugares, editor.map(|(nome, _)| nome));
+        ui.allocate_rect(area, Sense::hover());
+        self.tratar_pedido_gaveta(pedido, None, &ctx, agora);
     }
 
     /// A aba Navegador e Play: o navegador da tarefa (abrir, ir para um

@@ -245,3 +245,73 @@ func TestMontagemFeitaPorFaltaNaoAvisaATela(t *testing.T) {
 		}
 	}
 }
+
+// A montagem escrita na tela (origem "sua") fica: a montagem simples que a
+// mudança da tarefa refaria e o montador passam por ela; só o remontar,
+// pedido pela tela, a troca.
+func TestMontagemSuaSoSaiNoRemontar(t *testing.T) {
+	esperaSimples, esperaMontador := EsperaSimples, EsperaMontador
+	EsperaSimples, EsperaMontador = 10*time.Millisecond, time.Hour
+	t.Cleanup(func() { EsperaSimples, EsperaMontador = esperaSimples, esperaMontador })
+	srv, servidor := servidorComAgentes(t)
+	montarTarefas(t, srv.URL)
+	pedirComo(t, tokenTela, "PATCH", srv.URL+"/v1/tarefas/1", map[string]string{"coluna": "trabalhando"})
+
+	// Nada para mostrar: recusada.
+	if status, _ := pedirComo(t, tokenTela, "PUT", srv.URL+"/v1/tarefas/1/montagem", map[string]any{"cartoes": []map[string]string{{"titulo": " "}}}); status != http.StatusBadRequest {
+		t.Fatalf("montagem vazia: %d", status)
+	}
+	if status, _ := pedirComo(t, tokenTela, "PUT", srv.URL+"/v1/tarefas/1/montagem", map[string]any{"frase": strings.Repeat("a", 4001)}); status != http.StatusBadRequest {
+		t.Fatalf("frase grande demais: %d", status)
+	}
+
+	status, m := pedirComo(t, tokenTela, "PUT", srv.URL+"/v1/tarefas/1/montagem", map[string]any{
+		"frase": "  A tela de pedidos já filtra por loja.  ",
+		"cartoes": []map[string]string{
+			{"titulo": "Feito", "texto": "Filtro por loja e por data."},
+			{"titulo": "", "texto": ""},
+			{"titulo": "Falta", "texto": "Exportar a lista."},
+		},
+	})
+	cartoes, _ := m["cartoes"].([]any)
+	if status != http.StatusOK || m["origem"] != "sua" || m["topico"] != "Nova tela de pedidos" || m["frase"] != "A tela de pedidos já filtra por loja." || len(cartoes) != 2 || m["base"] == "" {
+		t.Fatalf("gravada: %d %v", status, m)
+	}
+	if _, lida := pedirComo(t, tokenTela, "GET", srv.URL+"/v1/tarefas/1/montagem", nil); lida["origem"] != "sua" || lida["frase"] != m["frase"] {
+		t.Fatalf("lida de volta: %v", lida)
+	}
+
+	// A tarefa muda (a nota do dia): a simples refaria a montagem, mas a sua fica.
+	pedirComo(t, tokenTela, "PUT", srv.URL+"/v1/tarefas/1/notas", map[string]string{"tipo": "daily", "periodo": hoje(), "texto": formato.ExemploNotaDaily})
+	if _, err := servidor.montarSimples(1, true, true); err != nil {
+		t.Fatal(err)
+	}
+	servidor.montarComIA(1)
+	time.Sleep(100 * time.Millisecond)
+	if _, lida := pedirComo(t, tokenTela, "GET", srv.URL+"/v1/tarefas/1/montagem", nil); lida["origem"] != "sua" || lida["frase"] != m["frase"] {
+		t.Fatalf("a montagem automática trocou a sua: %v", lida)
+	}
+
+	// O tópico escrito vale; e a lousa da daily desenha os seus cartões.
+	if _, m2 := pedirComo(t, tokenTela, "PUT", srv.URL+"/v1/tarefas/1/montagem", map[string]any{"topico": "Pedidos por loja", "cartoes": []map[string]string{{"titulo": "Feito"}}}); m2["topico"] != "Pedidos por loja" || m2["frase"] != "" {
+		t.Fatalf("com tópico: %v", m2)
+	}
+	_, lousa := pedirComo(t, tokenTela, "POST", srv.URL+"/v1/perfis/1/daily/lousa", nil)
+	achou := false
+	for _, e := range lousa["elementos"].([]any) {
+		el := e.(map[string]any)
+		achou = achou || el["montagem_de"] == 1.0 && el["titulo"] == "Feito"
+	}
+	if !achou {
+		t.Errorf("a lousa da daily não tem o seu cartão: %v", lousa["elementos"])
+	}
+
+	// O remontar, pedido pela tela, troca pela simples.
+	status, nova := pedirComo(t, tokenTela, "POST", srv.URL+"/v1/tarefas/1/montagem", nil)
+	if status != http.StatusOK || nova["origem"] != "simples" {
+		t.Fatalf("remontar: %d %v", status, nova)
+	}
+	if _, lida := pedirComo(t, tokenTela, "GET", srv.URL+"/v1/tarefas/1/montagem", nil); lida["origem"] != "simples" {
+		t.Fatalf("depois do remontar: %v", lida)
+	}
+}

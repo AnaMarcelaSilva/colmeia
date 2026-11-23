@@ -26,16 +26,20 @@ type Montagem struct {
 	MontadaEm string          `json:"montada_em"`
 }
 
-const esquemaMontagens = `
-CREATE TABLE IF NOT EXISTS montagens (
+// A origem: 'simples' e 'montador' são automáticas; 'sua' é a editada na
+// tela, que nada troca sozinho (versão 17; a migração está em migrarMontagens).
+const colunasTabelaMontagens = `
 	tarefa_id INTEGER PRIMARY KEY REFERENCES tarefas(id) ON DELETE CASCADE,
 	topico TEXT NOT NULL,
 	frase TEXT NOT NULL,
 	cartoes TEXT NOT NULL,
-	origem TEXT NOT NULL CHECK (origem IN ('simples', 'montador')),
+	origem TEXT NOT NULL CHECK (origem IN ('simples', 'montador', 'sua')),
 	base TEXT NOT NULL DEFAULT '',
 	montada_em TEXT NOT NULL
-);
+`
+
+const esquemaMontagens = `
+CREATE TABLE IF NOT EXISTS montagens (` + colunasTabelaMontagens + `);
 `
 
 // GuardarMontagem grava (ou troca) a montagem da tarefa.
@@ -43,7 +47,7 @@ func (b *Banco) GuardarMontagem(ctx context.Context, m Montagem) (Montagem, erro
 	if m.TarefaID <= 0 || strings.TrimSpace(m.Topico) == "" || len(m.Cartoes) == 0 || !json.Valid(m.Cartoes) {
 		return m, ErrInvalido{"a montagem precisa da tarefa, do tópico e de um cartão"}
 	}
-	if m.Origem != "simples" && m.Origem != "montador" {
+	if m.Origem != "simples" && m.Origem != "montador" && m.Origem != "sua" {
 		return m, ErrInvalido{"origem da montagem desconhecida"}
 	}
 	cartoes := []byte(m.Cartoes)

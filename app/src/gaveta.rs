@@ -17,7 +17,7 @@ use crate::registro;
 use crate::sistema;
 use crate::tema::{self, cores, forte};
 
-const ALTURA_LINHA: f32 = 26.0;
+const ALTURA_LINHA: f32 = 24.0;
 const ALTURA_LINHA_TEXTO: f32 = 18.0;
 /// Margem do markdown lido dentro da caixa.
 const RECUO_LEITURA: f32 = 20.0;
@@ -54,7 +54,8 @@ enum Resposta {
 
 /// O que a árvore e a pré-visualização pedem ao painel.
 pub enum PedidoGaveta {
-    AbrirPasta,
+    /// Abrir a pasta (o caminho) no gerenciador de arquivos do sistema.
+    AbrirPasta(String),
     /// O arquivo e, se houver, a linha.
     AbrirNoEditor(String, Option<usize>),
     AbrirNoSistema(String),
@@ -73,9 +74,10 @@ pub enum Linha {
     Erro { nivel: usize, texto: String },
 }
 
-/// A árvore de uma tarefa, em cache enquanto a tela roda.
+/// A árvore de uma origem (a pasta de uma tarefa ou de um projeto), em
+/// cache enquanto a tela roda.
 pub struct Arvore {
-    pub tarefa: i64,
+    pub origem: api::Origem,
     pastas: HashMap<String, EstadoPasta>,
     abertas: HashSet<String>,
     cursor: Option<String>,
@@ -87,6 +89,19 @@ pub struct Arvore {
     canal: (Sender<Resposta>, Receiver<Resposta>),
 }
 
+/// O ícone de um arquivo pelo nome: imagem, texto corrido, código ou o resto.
+fn icone_do_arquivo(nome: &str) -> tema::Icone {
+    let ext = nome.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" => tema::Icone::Imagem,
+        "md" | "txt" | "rst" | "adoc" | "pdf" | "doc" | "docx" => tema::Icone::Texto,
+        "rs" | "go" | "ts" | "tsx" | "js" | "jsx" | "py" | "dart" | "java" | "kt" | "c" | "h" | "cpp" | "cs" | "rb" | "php" | "swift" | "sh" | "sql" | "css" | "scss"
+        | "html" | "vue" | "svelte" => tema::Icone::Codigo,
+        "json" | "yaml" | "yml" | "toml" | "xml" | "ini" | "env" | "lock" | "mod" | "sum" | "cfg" => tema::Icone::Esquema,
+        _ => tema::Icone::Nota,
+    }
+}
+
 fn juntar(pasta: &str, nome: &str) -> String {
     if pasta.is_empty() { nome.to_string() } else { format!("{pasta}/{nome}") }
 }
@@ -96,9 +111,9 @@ fn pai(caminho: &str) -> Option<&str> {
 }
 
 impl Arvore {
-    pub fn nova(ctx: &egui::Context, tarefa: i64) -> Arvore {
+    pub fn nova(ctx: &egui::Context, origem: api::Origem) -> Arvore {
         let mut a = Arvore {
-            tarefa,
+            origem,
             pastas: HashMap::new(),
             abertas: HashSet::new(),
             cursor: None,
@@ -113,9 +128,9 @@ impl Arvore {
 
     /// A árvore com a raiz já lida, para as fotos (nada é pedido ao núcleo).
     #[cfg(test)]
-    pub fn de_teste(tarefa: i64, raiz: api::ListaArquivos) -> Arvore {
+    pub fn de_teste(origem: api::Origem, raiz: api::ListaArquivos) -> Arvore {
         let mut a = Arvore {
-            tarefa,
+            origem,
             pastas: HashMap::new(),
             abertas: HashSet::new(),
             cursor: None,
@@ -130,9 +145,9 @@ impl Arvore {
 
     fn pedir_pasta(&mut self, ctx: &egui::Context, caminho: String) {
         self.pastas.insert(caminho.clone(), EstadoPasta::Carregando);
-        let tarefa = self.tarefa;
+        let origem = self.origem;
         registro::em_segundo_plano(&self.canal.0, ctx, move || {
-            let r = api::arquivos(tarefa, &caminho);
+            let r = api::arquivos(origem, &caminho);
             Resposta::Lista(caminho, r)
         });
     }
@@ -166,9 +181,9 @@ impl Arvore {
         // Aberto numa linha (a busca): o código, que tem o número da linha.
         let ler = self.ler_markdown && linha.is_none();
         self.previa = Some(PreviaAberta { caminho: caminho.to_string(), estado: EstadoPrevia::Carregando, linha, rolar: linha.is_some(), ler, lido: None });
-        let (tarefa, caminho) = (self.tarefa, caminho.to_string());
+        let (origem, caminho) = (self.origem, caminho.to_string());
         registro::em_segundo_plano(&self.canal.0, ctx, move || {
-            let r = api::ver_arquivo(tarefa, &caminho, mostrar);
+            let r = api::ver_arquivo(origem, &caminho, mostrar);
             Resposta::Previa(caminho, r)
         });
     }
@@ -188,9 +203,9 @@ impl Arvore {
                     aberta.estado = match r {
                         Ok(previa) => {
                             if previa.tipo == "imagem" {
-                                let (tarefa, c) = (self.tarefa, caminho.clone());
+                                let (origem, c) = (self.origem, caminho.clone());
                                 registro::em_segundo_plano(&self.canal.0, ctx, move || {
-                                    let img = api::imagem_do_arquivo(tarefa, &c).and_then(|png| registro::decodificar(&png, None));
+                                    let img = api::imagem_do_arquivo(origem, &c).and_then(|png| registro::decodificar(&png, None));
                                     Resposta::Imagem(c, img)
                                 });
                             }
@@ -227,6 +242,10 @@ impl Arvore {
                     saida.push(Linha::Vazia { nivel });
                 }
                 for e in &lista.entradas {
+                    // A pasta .git na raiz não é para ler: só ocupa a primeira linha.
+                    if nivel == 0 && e.pasta && e.nome == ".git" {
+                        continue;
+                    }
                     let caminho = juntar(pasta, &e.nome);
                     let aberta = e.pasta && !e.ignorada && !e.link && self.abertas.contains(&caminho);
                     saida.push(Linha::Entrada { caminho: caminho.clone(), nivel, entrada: e.clone(), aberta });
@@ -298,7 +317,7 @@ impl Arvore {
         let ctx = ui.ctx().clone();
         self.receber(&ctx);
         let linhas = self.linhas();
-        let id_foco = Id::new(("gaveta-arquivos", self.tarefa));
+        let id_foco = Id::new(("gaveta-arquivos", self.origem));
         if ctx.memory(|m| m.has_focus(id_foco)) {
             let filtro = egui::EventFilter { tab: false, horizontal_arrows: true, vertical_arrows: true, escape: true };
             ctx.memory_mut(|m| m.set_focus_lock_filter(id_foco, filtro));
@@ -329,27 +348,15 @@ impl Arvore {
     ) -> Option<PedidoGaveta> {
         let ctx = ui.ctx().clone();
         let mut pedido = None;
-        egui::Frame::new().inner_margin(egui::Margin::symmetric(4, 4)).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if tema::botao_secundario(ui, "Abrir pasta").on_hover_text(pasta).clicked() {
-                    pedido = Some(PedidoGaveta::AbrirPasta);
-                }
-                ui.add_space(6.0);
-                if tema::botao_secundario(ui, "Atualizar").clicked() {
-                    self.atualizar(&ctx);
-                }
-            });
-        });
-        ui.add_space(8.0 - ui.spacing().item_spacing.y);
         let topo = ui.cursor().top();
         let saida = tema::linhas_coladas(
             ui,
-            egui::ScrollArea::vertical().id_salt(("arvore", self.tarefa)).auto_shrink(false),
+            egui::ScrollArea::vertical().id_salt(("arvore", self.origem)).auto_shrink(false),
             ALTURA_LINHA,
             linhas.len(),
             |ui, faixa| {
                 for linha in &linhas[faixa] {
-                    if let Some(pg) = self.linha(ui, linha, &ctx, id_foco, mudadas) {
+                    if let Some(pg) = self.linha(ui, linha, &ctx, id_foco, mudadas, pasta) {
                         pedido = Some(pg);
                     }
                 }
@@ -360,7 +367,7 @@ impl Arvore {
         pedido
     }
 
-    fn linha(&mut self, ui: &mut egui::Ui, linha: &Linha, ctx: &egui::Context, id_foco: Id, mudadas: &HashMap<String, api::Mudanca>) -> Option<PedidoGaveta> {
+    fn linha(&mut self, ui: &mut egui::Ui, linha: &Linha, ctx: &egui::Context, id_foco: Id, mudadas: &HashMap<String, api::Mudanca>, pasta: &str) -> Option<PedidoGaveta> {
         let p = cores();
         let largura = ui.available_width() - registro::MARGEM_ROLAGEM;
         let (rect, _) = ui.allocate_exact_size(vec2(largura, ALTURA_LINHA), Sense::hover());
@@ -395,14 +402,14 @@ impl Arvore {
                 let g = pintor.layout_no_wrap("Abrir pasta para ver todos".into(), FontId::proportional(12.5), p.destaque);
                 let link = Rect::from_min_size(pos2(x + w, rect.center().y - g.size().y / 2.0), g.size());
                 pintor.galley(link.min, g, p.destaque);
-                let r = ui.interact(link, Id::new(("mais-arquivos", self.tarefa, *nivel)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                r.clicked().then_some(PedidoGaveta::AbrirPasta)
+                let r = ui.interact(link, Id::new(("mais-arquivos", self.origem, *nivel)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                r.clicked().then_some(PedidoGaveta::AbrirPasta(pasta.to_string()))
             }
             Linha::Entrada { caminho, nivel, entrada, aberta } => {
                 let x = recuo(*nivel);
                 let pasta_que_abre = entrada.pasta && !entrada.ignorada && !entrada.link;
                 let sentido = if entrada.ignorada { Sense::hover() } else { Sense::click() };
-                let resposta = ui.interact(rect, Id::new(("linha-arquivo", self.tarefa, caminho.as_str())), sentido);
+                let resposta = ui.interact(rect, Id::new(("linha-arquivo", self.origem, caminho.as_str())), sentido);
                 let escolhida = self.cursor.as_deref() == Some(caminho.as_str()) || self.previa.as_ref().is_some_and(|pv| pv.caminho == *caminho);
                 let fundo = rect.shrink2(vec2(4.0, 1.0));
                 if escolhida {
@@ -414,6 +421,11 @@ impl Arvore {
                     pintor.rect_filled(fundo, CornerRadius::same(tema::RAIO_ETIQUETA), p.realce);
                 }
                 let realcada = escolhida || (resposta.hovered() && !entrada.ignorada);
+                // As guias de recuo, como num editor: um fio por nível aberto.
+                for k in 0..*nivel {
+                    let gx = recuo(k) + 6.0;
+                    pintor.vline(gx, rect.y_range(), Stroke::new(1.0, p.borda.gamma_multiply(0.7)));
+                }
                 if pasta_que_abre {
                     let c = pos2(x + 6.0, rect.center().y);
                     let cor = if resposta.hovered() { p.texto } else { p.suave };
@@ -424,7 +436,11 @@ impl Arvore {
                     };
                     pintor.add(egui::Shape::convex_polygon(pontos, cor, Stroke::NONE));
                 }
-                let fonte = if entrada.pasta { forte(13.0) } else { FontId::proportional(13.0) };
+                // O ícone do que é: pasta, imagem, texto ou código.
+                let icone = if entrada.pasta { tema::Icone::Pasta } else { icone_do_arquivo(&entrada.nome) };
+                let cor_icone = if entrada.ignorada { p.suave.gamma_multiply(0.6) } else if entrada.pasta { p.alerta.gamma_multiply(0.85) } else { p.suave };
+                tema::desenhar_icone(&pintor, pos2(x + 22.0, rect.center().y), icone, cor_icone);
+                let fonte = FontId::proportional(13.0);
                 let cor_nome = if entrada.ignorada { p.suave } else { p.texto };
                 // O que mudou na branch: a letra no lugar do tamanho (A novo, M
                 // mudou); a pasta com algo mudado dentro ganha um ponto.
@@ -433,20 +449,22 @@ impl Arvore {
                     let prefixo = format!("{caminho}/");
                     mudadas.keys().any(|k| k.starts_with(&prefixo))
                 };
+                // À direita, só a letra do que mudou (A novo, M mudou, D
+                // apagado); o tamanho fica na dica, como num editor.
                 let (tamanho, cor_tamanho) = match mudanca {
                     Some(m) => (m.estado.clone(), cor_da_mudanca(&m.estado)),
-                    None if entrada.pasta || entrada.link => (String::new(), p.suave),
-                    None => (registro::tamanho(entrada.bytes), if realcada { p.texto } else { p.suave }),
+                    None => (String::new(), p.suave),
                 };
-                let fonte_tamanho = if mudanca.is_some() { forte(11.5) } else { FontId::proportional(11.5) };
-                let g_tam = pintor.layout_no_wrap(tamanho, fonte_tamanho, cor_tamanho);
+                let g_tam = pintor.layout_no_wrap(tamanho, forte(11.5), cor_tamanho);
                 if mudou_dentro {
                     pintor.circle_filled(pos2(rect.right() - 12.0, rect.center().y), 3.0, p.alerta);
                 }
-                let largura_nome = rect.right() - (x + 16.0) - g_tam.size().x - 12.0 - if entrada.link { 16.0 } else { 0.0 };
+                let x_nome = x + 34.0;
+                let largura_nome = rect.right() - x_nome - g_tam.size().x - 12.0 - if entrada.link { 16.0 } else { 0.0 };
                 let g = tema::cortar(&pintor, &entrada.nome, egui::TextFormat::simple(fonte, cor_nome), largura_nome.max(20.0), 1, true);
-                let fim_nome = x + 16.0 + g.size().x;
-                pintor.galley(pos2(x + 16.0, rect.center().y - g.size().y / 2.0), g, cor_nome);
+                let fim_nome = x_nome + g.size().x;
+                pintor.galley(pos2(x_nome, rect.center().y - g.size().y / 2.0), g, cor_nome);
+                let _ = realcada;
                 if entrada.link {
                     tema::externo(&pintor, pos2(fim_nome + 6.0 + 5.0, rect.center().y), p.suave);
                 }
@@ -455,8 +473,10 @@ impl Arvore {
                     resposta.on_hover_text("Não listada para não pesar")
                 } else if entrada.link {
                     resposta.on_hover_text("Link: não é seguido")
-                } else {
+                } else if entrada.pasta {
                     resposta.on_hover_cursor(egui::CursorIcon::PointingHand)
+                } else {
+                    resposta.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("{caminho} · {}", registro::tamanho(entrada.bytes)))
                 };
                 if resposta.clicked() {
                     self.cursor = Some(caminho.clone());
@@ -802,7 +822,7 @@ mod testes {
     #[test]
     fn arvore_achata_so_as_pastas_abertas() {
         let mut a = Arvore {
-            tarefa: 1,
+            origem: api::Origem::Tarefa(1),
             pastas: HashMap::new(),
             abertas: HashSet::new(),
             cursor: None,
@@ -821,12 +841,12 @@ mod testes {
         a.abertas.insert("src".into());
         a.abertas.insert(".git".into());
         let linhas = a.linhas();
-        // .git aberta não mostra nada (ignorada); src aberta ainda carregando.
-        assert_eq!(linhas.len(), 4);
-        assert!(matches!(&linhas[1], Linha::Entrada { caminho, aberta: true, .. } if caminho == "src"));
-        assert_eq!(linhas[2], Linha::Carregando { nivel: 1 });
+        // A .git da raiz fica de fora; src aberta ainda carregando.
+        assert_eq!(linhas.len(), 3);
+        assert!(matches!(&linhas[0], Linha::Entrada { caminho, aberta: true, .. } if caminho == "src"));
+        assert_eq!(linhas[1], Linha::Carregando { nivel: 1 });
         a.pastas.insert("src".into(), EstadoPasta::Pronta(api::ListaArquivos { entradas: vec![], mais: false }));
-        assert_eq!(a.linhas()[2], Linha::Vazia { nivel: 1 });
+        assert_eq!(a.linhas()[1], Linha::Vazia { nivel: 1 });
         assert_eq!(pai("src/main.rs"), Some("src"));
         assert_eq!(pai("README.md"), Some(""));
     }

@@ -2,6 +2,7 @@ package dados
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -622,7 +623,7 @@ func TestMigracaoDeUmBancoV3(t *testing.T) {
 	defer b2.Fechar()
 	var versao int
 	b2.db.QueryRow(`PRAGMA user_version`).Scan(&versao)
-	if versao != 16 {
+	if versao != 17 {
 		t.Errorf("versão do banco: %d", versao)
 	}
 	a, err := b2.Anexo(ctx, 1)
@@ -653,5 +654,72 @@ func TestAnexoDaLousaForaDosSlides(t *testing.T) {
 	resumo, _ = d.b.LousasDasTarefas(ctx, []int64{d.tarefa, d.tarefa2})
 	if resumo[d.tarefa] != (ResumoLousa{ID: d.lousaTr, Elementos: 2}) {
 		t.Errorf("resumo da lousa: %v", resumo)
+	}
+}
+
+// Um banco da versão 16 tem o CHECK das montagens sem a origem 'sua'. A
+// migração refaz a tabela: a montagem guardada continua e a sua passa.
+func TestMigracaoDaMontagemSua(t *testing.T) {
+	b, dir := bancoDeTeste(t)
+	ctx := context.Background()
+	p, _ := b.CriarPerfil(ctx, "Pessoal", "")
+	ws, _ := b.CriarWorkspace(ctx, p.ID, "Estudos")
+	projeto, err := b.CriarProjeto(ctx, ws.ID, "horta", t.TempDir(), "pasta", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tarefa, err := b.CriarTarefa(ctx, projeto.ID, "Regar os canteiros", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cartoes := json.RawMessage(`[{"titulo":"Canteiro","texto":"regado"}]`)
+	if _, err := b.GuardarMontagem(ctx, Montagem{TarefaID: tarefa.ID, Topico: "Horta", Frase: "Regada.", Cartoes: cartoes, Origem: "simples"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, comando := range []string{
+		`PRAGMA foreign_keys = OFF`,
+		`CREATE TABLE montagens_antiga (
+			tarefa_id INTEGER PRIMARY KEY REFERENCES tarefas(id) ON DELETE CASCADE,
+			topico TEXT NOT NULL,
+			frase TEXT NOT NULL,
+			cartoes TEXT NOT NULL,
+			origem TEXT NOT NULL CHECK (origem IN ('simples', 'montador')),
+			base TEXT NOT NULL DEFAULT '',
+			montada_em TEXT NOT NULL)`,
+		`INSERT INTO montagens_antiga SELECT tarefa_id, topico, frase, cartoes, origem, base, montada_em FROM montagens`,
+		`DROP TABLE montagens`,
+		`ALTER TABLE montagens_antiga RENAME TO montagens`,
+		`PRAGMA user_version = 16`,
+	} {
+		if _, err := b.db.Exec(comando); err != nil {
+			t.Fatal(comando, err)
+		}
+	}
+	if _, err := b.GuardarMontagem(ctx, Montagem{TarefaID: tarefa.ID, Topico: "Horta", Cartoes: cartoes, Origem: "sua"}); err == nil {
+		t.Fatal("o CHECK antigo deveria recusar a origem sua")
+	}
+	b.Fechar()
+
+	b2, err := Abrir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b2.Fechar()
+	var versao int
+	b2.db.QueryRow(`PRAGMA user_version`).Scan(&versao)
+	if versao != 17 {
+		t.Errorf("versão do banco: %d", versao)
+	}
+	if m, ok, err := b2.MontagemDaTarefa(ctx, tarefa.ID); err != nil || !ok || m.Origem != "simples" || m.Frase != "Regada." {
+		t.Fatalf("montagem antiga depois da migração: %+v %v %v", m, ok, err)
+	}
+	if _, err := b2.GuardarMontagem(ctx, Montagem{TarefaID: tarefa.ID, Topico: "Horta", Cartoes: cartoes, Origem: "sua"}); err != nil {
+		t.Fatalf("montagem sua depois da migração: %v", err)
+	}
+	if _, err := b2.db.Exec(`DELETE FROM tarefas WHERE id = ?`, tarefa.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := b2.MontagemDaTarefa(ctx, tarefa.ID); ok {
+		t.Error("a remoção em cascata parou de funcionar")
 	}
 }

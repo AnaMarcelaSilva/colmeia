@@ -12,12 +12,18 @@ import (
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/git"
 )
 
-// A aba Arquivos e a aba Descrição da tarefa: só leitura.
+// A aba Arquivos e a aba Descrição da tarefa: só leitura. A busca e as
+// mudanças valem também para a pasta do projeto, com os mesmos handlers.
 func (s *Servidor) rotasCodigo(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/tarefas/{id}/arquivos/busca", s.buscarNome)
-	mux.HandleFunc("GET /v1/tarefas/{id}/arquivos/texto", s.buscarTexto)
-	mux.HandleFunc("GET /v1/tarefas/{id}/mudancas", s.listarMudancas)
-	mux.HandleFunc("GET /v1/tarefas/{id}/mudancas/arquivo", s.verMudanca)
+	for _, dono := range []struct {
+		rota  string
+		pasta func(*http.Request) (string, error)
+	}{{"/v1/tarefas/{id}", s.pastaDaTarefa}, {"/v1/projetos/{id}", s.pastaDoProjeto}} {
+		mux.HandleFunc("GET "+dono.rota+"/arquivos/busca", buscarNome(dono.pasta))
+		mux.HandleFunc("GET "+dono.rota+"/arquivos/texto", buscarTexto(dono.pasta))
+		mux.HandleFunc("GET "+dono.rota+"/mudancas", listarMudancas(dono.pasta))
+		mux.HandleFunc("GET "+dono.rota+"/mudancas/arquivo", verMudanca(dono.pasta))
+	}
 	mux.HandleFunc("GET /v1/tarefas/{id}/descricao", s.descricaoDaTarefa)
 }
 
@@ -34,69 +40,77 @@ func erroDeCodigo(err error) error {
 	return dados.ErrInvalido{Motivo: "Não consegui consultar o git: " + err.Error()}
 }
 
-// buscarNome acha arquivos da pasta da tarefa pelo nome (Ctrl+P).
-func (s *Servidor) buscarNome(w http.ResponseWriter, r *http.Request) {
-	pasta, err := s.pastaDaTarefa(r)
-	if err != nil {
-		responderErro(w, err)
-		return
+// buscarNome acha arquivos da pasta pelo nome (Ctrl+P).
+func buscarNome(pastaDe func(*http.Request) (string, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		pasta, err := pastaDe(r)
+		if err != nil {
+			responderErro(w, err)
+			return
+		}
+		nomes, mais, err := arquivos.BuscarNome(r.Context(), pasta, r.URL.Query().Get("termo"))
+		if err != nil {
+			responderErro(w, erroDeCodigo(err))
+			return
+		}
+		responderJSON(w, map[string]any{"arquivos": nomes, "mais": mais})
 	}
-	nomes, mais, err := arquivos.BuscarNome(r.Context(), pasta, r.URL.Query().Get("termo"))
-	if err != nil {
-		responderErro(w, erroDeCodigo(err))
-		return
-	}
-	responderJSON(w, map[string]any{"arquivos": nomes, "mais": mais})
 }
 
-// buscarTexto procura um texto no código da pasta da tarefa.
-func (s *Servidor) buscarTexto(w http.ResponseWriter, r *http.Request) {
-	pasta, err := s.pastaDaTarefa(r)
-	if err != nil {
-		responderErro(w, err)
-		return
+// buscarTexto procura um texto no código da pasta.
+func buscarTexto(pastaDe func(*http.Request) (string, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		pasta, err := pastaDe(r)
+		if err != nil {
+			responderErro(w, err)
+			return
+		}
+		maiusculas, _ := strconv.ParseBool(r.URL.Query().Get("maiusculas"))
+		achados, mais, err := arquivos.BuscarTexto(r.Context(), pasta, r.URL.Query().Get("termo"), maiusculas)
+		if err != nil {
+			responderErro(w, erroDeCodigo(err))
+			return
+		}
+		if achados == nil {
+			achados = []git.Achado{}
+		}
+		responderJSON(w, map[string]any{"achados": achados, "mais": mais})
 	}
-	maiusculas, _ := strconv.ParseBool(r.URL.Query().Get("maiusculas"))
-	achados, mais, err := arquivos.BuscarTexto(r.Context(), pasta, r.URL.Query().Get("termo"), maiusculas)
-	if err != nil {
-		responderErro(w, erroDeCodigo(err))
-		return
-	}
-	if achados == nil {
-		achados = []git.Achado{}
-	}
-	responderJSON(w, map[string]any{"achados": achados, "mais": mais})
 }
 
-// listarMudancas diz o que mudou na pasta da tarefa contra a branch base.
-func (s *Servidor) listarMudancas(w http.ResponseWriter, r *http.Request) {
-	pasta, err := s.pastaDaTarefa(r)
-	if err != nil {
-		responderErro(w, err)
-		return
+// listarMudancas diz o que mudou na pasta contra a branch base.
+func listarMudancas(pastaDe func(*http.Request) (string, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		pasta, err := pastaDe(r)
+		if err != nil {
+			responderErro(w, err)
+			return
+		}
+		m, err := arquivos.ListarMudancas(r.Context(), pasta)
+		if err != nil {
+			responderErro(w, erroDeCodigo(err))
+			return
+		}
+		responderJSON(w, m)
 	}
-	m, err := arquivos.ListarMudancas(r.Context(), pasta)
-	if err != nil {
-		responderErro(w, erroDeCodigo(err))
-		return
-	}
-	responderJSON(w, m)
 }
 
 // verMudanca devolve o diff de um arquivo contra a branch base.
-func (s *Servidor) verMudanca(w http.ResponseWriter, r *http.Request) {
-	pasta, err := s.pastaDaTarefa(r)
-	if err != nil {
-		responderErro(w, err)
-		return
+func verMudanca(pastaDe func(*http.Request) (string, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		pasta, err := pastaDe(r)
+		if err != nil {
+			responderErro(w, err)
+			return
+		}
+		mostrar, _ := strconv.ParseBool(r.URL.Query().Get("mostrar"))
+		d, err := arquivos.VerDiferenca(r.Context(), pasta, r.URL.Query().Get("caminho"), mostrar)
+		if err != nil {
+			responderErro(w, erroDeCodigo(err))
+			return
+		}
+		responderJSON(w, d)
 	}
-	mostrar, _ := strconv.ParseBool(r.URL.Query().Get("mostrar"))
-	d, err := arquivos.VerDiferenca(r.Context(), pasta, r.URL.Query().Get("caminho"), mostrar)
-	if err != nil {
-		responderErro(w, erroDeCodigo(err))
-		return
-	}
-	responderJSON(w, d)
 }
 
 // descricaoDaTarefa devolve o que o agente (ou você) escreveu por último

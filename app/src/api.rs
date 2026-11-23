@@ -646,7 +646,7 @@ pub struct Slide {
 
 /// Um cartão da coluna da tarefa na lousa da reunião: uma nota (título e
 /// texto) ou uma imagem (anexo) com legenda.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct Cartao {
     #[serde(default)]
     pub titulo: String,
@@ -681,12 +681,23 @@ impl Montagem {
     pub fn com_ia(&self) -> bool {
         self.origem == "montador"
     }
+
+    /// A montagem foi escrita por você na tela.
+    pub fn sua(&self) -> bool {
+        self.origem == "sua"
+    }
 }
 
 /// Refaz a montagem simples agora; com `com_agente`, o montador roda em
 /// seguida e a tela recebe "montagem.mudou".
 pub fn remontar(tarefa: i64, com_agente: bool) -> Result<Montagem, String> {
     chamar("POST", &format!("/v1/tarefas/{tarefa}/montagem"), Some(json!({ "com_agente": com_agente })))
+}
+
+/// Grava a montagem escrita por você (a frase e os cartões): ela fica com
+/// origem "sua" e o núcleo não a troca sozinho; só o remontar troca.
+pub fn gravar_montagem(tarefa: i64, topico: &str, frase: &str, cartoes: &[Cartao]) -> Result<Montagem, String> {
+    chamar("PUT", &format!("/v1/tarefas/{tarefa}/montagem"), Some(json!({ "topico": topico, "frase": frase, "cartoes": cartoes })))
 }
 
 pub fn definir_montador(perfil: i64, ligado: bool) -> Result<(), String> {
@@ -1850,13 +1861,30 @@ pub fn capturar_navegador(tarefa: i64) -> Result<i64, String> {
 
 // Arquivos da tarefa (só leitura)
 
-pub fn arquivos(tarefa: i64, caminho: &str) -> Result<ListaArquivos, String> {
-    chamar("GET", &format!("/v1/tarefas/{tarefa}/arquivos?caminho={}", codificar_url(caminho)), None)
+/// De onde os arquivos vêm: a pasta de uma tarefa (a cópia dela ou a do
+/// projeto, conforme a tarefa) ou a pasta de um projeto inteiro.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Origem {
+    Tarefa(i64),
+    Projeto(i64),
 }
 
-pub fn ver_arquivo(tarefa: i64, caminho: &str, mostrar: bool) -> Result<Previa, String> {
+impl Origem {
+    fn rota(self) -> String {
+        match self {
+            Origem::Tarefa(id) => format!("/v1/tarefas/{id}"),
+            Origem::Projeto(id) => format!("/v1/projetos/{id}"),
+        }
+    }
+}
+
+pub fn arquivos(origem: Origem, caminho: &str) -> Result<ListaArquivos, String> {
+    chamar("GET", &format!("{}/arquivos?caminho={}", origem.rota(), codificar_url(caminho)), None)
+}
+
+pub fn ver_arquivo(origem: Origem, caminho: &str, mostrar: bool) -> Result<Previa, String> {
     let mostrar = if mostrar { "&mostrar=1" } else { "" };
-    chamar("GET", &format!("/v1/tarefas/{tarefa}/arquivo?caminho={}{mostrar}", codificar_url(caminho)), None)
+    chamar("GET", &format!("{}/arquivo?caminho={}{mostrar}", origem.rota(), codificar_url(caminho)), None)
 }
 
 /// Um arquivo achado pela busca por nome.
@@ -1951,22 +1979,22 @@ pub struct Descricao {
     pub quando: String,
 }
 
-pub fn buscar_nome(tarefa: i64, termo: &str) -> Result<BuscaNome, String> {
-    chamar("GET", &format!("/v1/tarefas/{tarefa}/arquivos/busca?termo={}", codificar_url(termo)), None)
+pub fn buscar_nome(origem: Origem, termo: &str) -> Result<BuscaNome, String> {
+    chamar("GET", &format!("{}/arquivos/busca?termo={}", origem.rota(), codificar_url(termo)), None)
 }
 
-pub fn buscar_texto(tarefa: i64, termo: &str, maiusculas: bool) -> Result<BuscaTexto, String> {
+pub fn buscar_texto(origem: Origem, termo: &str, maiusculas: bool) -> Result<BuscaTexto, String> {
     let m = if maiusculas { "&maiusculas=1" } else { "" };
-    chamar("GET", &format!("/v1/tarefas/{tarefa}/arquivos/texto?termo={}{m}", codificar_url(termo)), None)
+    chamar("GET", &format!("{}/arquivos/texto?termo={}{m}", origem.rota(), codificar_url(termo)), None)
 }
 
-pub fn mudancas(tarefa: i64) -> Result<Mudancas, String> {
-    chamar("GET", &format!("/v1/tarefas/{tarefa}/mudancas"), None)
+pub fn mudancas(origem: Origem) -> Result<Mudancas, String> {
+    chamar("GET", &format!("{}/mudancas", origem.rota()), None)
 }
 
-pub fn ver_mudanca(tarefa: i64, caminho: &str, mostrar: bool) -> Result<Diferenca, String> {
+pub fn ver_mudanca(origem: Origem, caminho: &str, mostrar: bool) -> Result<Diferenca, String> {
     let mostrar = if mostrar { "&mostrar=1" } else { "" };
-    chamar("GET", &format!("/v1/tarefas/{tarefa}/mudancas/arquivo?caminho={}{mostrar}", codificar_url(caminho)), None)
+    chamar("GET", &format!("{}/mudancas/arquivo?caminho={}{mostrar}", origem.rota(), codificar_url(caminho)), None)
 }
 
 pub fn descricao(tarefa: i64) -> Result<Descricao, String> {
@@ -2052,8 +2080,8 @@ pub fn linha_da_tarefa(perfil: i64, tarefa: i64, antes: i64) -> Result<PaginaLin
 }
 
 /// A imagem do arquivo, como PNG reduzido pelo núcleo.
-pub fn imagem_do_arquivo(tarefa: i64, caminho: &str) -> Result<Vec<u8>, String> {
-    match canal::pedir_bytes("GET", &format!("/v1/tarefas/{tarefa}/arquivo/imagem?caminho={}", codificar_url(caminho)), "application/json", &[])? {
+pub fn imagem_do_arquivo(origem: Origem, caminho: &str) -> Result<Vec<u8>, String> {
+    match canal::pedir_bytes("GET", &format!("{}/arquivo/imagem?caminho={}", origem.rota(), codificar_url(caminho)), "application/json", &[])? {
         (200, corpo) => Ok(corpo),
         (status, corpo) => Err(serde_json::from_slice::<Erro>(&corpo).map(|e| e.erro).unwrap_or_else(|_| erro_sem_corpo(status))),
     }

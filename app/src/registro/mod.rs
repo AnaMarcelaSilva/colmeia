@@ -216,6 +216,11 @@ enum Resposta {
         com_agente: bool,
         resultado: Result<api::Montagem, String>,
     },
+    /// A frase e os cartões que você escreveu foram gravados (ou não).
+    MontagemSalva {
+        tarefa: i64,
+        resultado: Result<api::Montagem, String>,
+    },
 }
 
 /// Uma linha em edição: na sprint, o título e a descrição só dela; na daily,
@@ -226,6 +231,18 @@ pub(super) struct EdicaoTexto {
     pub texto: String,
     pub salvando: bool,
     pub focar: bool,
+}
+
+/// A frase e os cartões de uma tarefa em edição no painel do leitor.
+pub(super) struct EdicaoMontagem {
+    pub tarefa: i64,
+    pub topico: String,
+    pub frase: String,
+    /// (título, texto) de cada cartão de texto; os de imagem ficam como estão.
+    pub cartoes: Vec<(String, String)>,
+    pub salvando: bool,
+    pub focar: bool,
+    pub aviso: Option<String>,
 }
 
 pub(super) struct EdicaoItem {
@@ -327,6 +344,8 @@ pub struct Registro {
     datas_sprint: Option<(String, String)>,
     erro_datas: Option<String>,
     pub(super) edicao: Option<EdicaoItem>,
+    /// A frase e os cartões em edição no painel do leitor.
+    pub(super) edicao_montagem: Option<EdicaoMontagem>,
     /// O Enter da linha em edição (a regra das caixas de mensagem).
     pub(super) composicao: crate::teclas::Composicao,
     /// As frases que você editou nesta sessão ((daily, tarefa)): "editada por você".
@@ -421,6 +440,7 @@ impl Default for Registro {
             datas_sprint: None,
             erro_datas: None,
             edicao: None,
+            edicao_montagem: None,
             composicao: Default::default(),
             editadas: HashSet::new(),
             recolhidas: HashSet::new(),
@@ -502,6 +522,50 @@ impl Registro {
 
     /// Refaz a montagem da tarefa agora (a simples; com `com_agente`, o
     /// montador roda em seguida). A página busca o deck quando o núcleo responder.
+    /// Abre a frase e os cartões da tarefa para escrever: começa do que
+    /// a montagem tem (ou da nota, sem montagem).
+    fn abrir_edicao_da_montagem(&mut self, s: &api::Slide) {
+        let topico = leitor::topico(s).to_string();
+        let frase = leitor::frase_do(s);
+        let mut cartoes: Vec<(String, String)> = match &s.montagem {
+            Some(m) => m.cartoes.iter().filter(|c| c.imagem == 0).map(|c| (c.titulo.clone(), c.texto.clone())).collect(),
+            None => Vec::new(),
+        };
+        if cartoes.is_empty() && !s.nota.trim().is_empty() {
+            cartoes.push(("Nota".into(), s.nota.trim().to_string()));
+        }
+        self.composicao = Default::default();
+        self.edicao_montagem = Some(EdicaoMontagem { tarefa: s.tarefa_id, topico, frase, cartoes, salvando: false, focar: true, aviso: None });
+    }
+
+    /// Grava a frase e os cartões escritos; os cartões de imagem da montagem
+    /// atual seguem junto, para a galeria não perder a legenda.
+    pub(super) fn salvar_montagem(&mut self, ctx: &egui::Context) {
+        let Some(e) = self.edicao_montagem.as_mut().filter(|e| !e.salvando) else { return };
+        let deck = if self.deck_daily.as_ref().is_some_and(|d| d.slides.iter().any(|s| s.tarefa_id == e.tarefa)) {
+            self.deck_daily.as_ref()
+        } else {
+            self.deck_sprint.as_ref()
+        };
+        let mut cartoes: Vec<api::Cartao> = e
+            .cartoes
+            .iter()
+            .filter(|(t, x)| !t.trim().is_empty() || !x.trim().is_empty())
+            .map(|(t, x)| api::Cartao { titulo: t.trim().to_string(), texto: x.trim().to_string(), ..Default::default() })
+            .collect();
+        if let Some(m) = deck.and_then(|d| d.slides.iter().find(|s| s.tarefa_id == e.tarefa)).and_then(|s| s.montagem.as_ref()) {
+            cartoes.extend(m.cartoes.iter().filter(|c| c.imagem != 0).cloned());
+        }
+        if e.frase.trim().is_empty() && cartoes.is_empty() {
+            e.aviso = Some("Escreva a frase ou pelo menos uma seção.".into());
+            return;
+        }
+        e.salvando = true;
+        e.aviso = None;
+        let (tarefa, topico, frase) = (e.tarefa, e.topico.trim().to_string(), e.frase.trim().to_string());
+        em_segundo_plano(&self.canal.0, ctx, move || Resposta::MontagemSalva { tarefa, resultado: api::gravar_montagem(tarefa, &topico, &frase, &cartoes) });
+    }
+
     pub(super) fn remontar(&mut self, ctx: &egui::Context, tarefa: i64, com_agente: bool) {
         if com_agente {
             self.montando.insert(tarefa);
@@ -709,6 +773,12 @@ impl Registro {
                         frase::Clique::Remontar(com_agente) => self.remontar(ctx, tarefa, com_agente),
                     }
                 }
+                leitor::Pedido::EditarMontagem(tarefa) => {
+                    let Some(s) = deck.slides.iter().find(|s| s.tarefa_id == tarefa) else { continue };
+                    self.abrir_edicao_da_montagem(s);
+                }
+                leitor::Pedido::SalvarMontagem => self.salvar_montagem(ctx),
+                leitor::Pedido::CancelarMontagem => self.edicao_montagem = None,
                 leitor::Pedido::Imagem { tarefa, anexo, legenda } => self.abrir_visor(ctx, anexo, &legenda, "", tarefa),
                 leitor::Pedido::RenomearAssunto(id, nome) => self.nome_assunto = Some((id, nome)),
                 leitor::Pedido::ApagarAssunto(id) => {
@@ -1299,6 +1369,18 @@ impl Registro {
                     Err(e) => acoes.push(Acao::Avisar(TipoAviso::Erro, format!("Não consegui mudar os assuntos: {e}"))),
                 },
                 Resposta::PaginaTarefa { tarefa, primeira, resultado } => self.receber_da_tarefa(tarefa, primeira, resultado),
+                Resposta::MontagemSalva { tarefa, resultado } => {
+                    let Some(e) = self.edicao_montagem.as_mut().filter(|e| e.tarefa == tarefa) else { continue };
+                    e.salvando = false;
+                    match resultado {
+                        Ok(_) => {
+                            self.edicao_montagem = None;
+                            acoes.push(Acao::Avisar(TipoAviso::Neutro, "Texto salvo".into()));
+                            self.pedir_daily(ctx);
+                        }
+                        Err(erro) => e.aviso = Some(format!("Não consegui salvar: {erro}")),
+                    }
+                }
                 Resposta::Remontada { com_agente, resultado } => match resultado {
                     Ok(_) => {
                         let texto = if com_agente { "Montagem refeita; o montador com IA termina em instantes" } else { "Montagem refeita" };

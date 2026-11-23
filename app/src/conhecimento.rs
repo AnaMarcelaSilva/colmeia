@@ -330,7 +330,7 @@ impl TelaConhecimento {
                 ui.horizontal(|ui| {
                     ui.label(texto_secao(&titulo));
                     ui.label(RichText::new("sem notas próprias").color(p.suave).size(12.0));
-                    if cx.pode && self.edicao.is_none() && tema::link_com(ui, "Anotar", true).clicked() {
+                    if cx.pode && self.edicao.is_none() && tema::botao_secundario(ui, "Anotar").clicked() {
                         self.edicao = Some(Edicao::nova(projeto));
                     }
                 });
@@ -343,7 +343,7 @@ impl TelaConhecimento {
             }
             if escrevendo_nova {
                 self.editor(ui, cx);
-            } else if cx.pode && self.edicao.is_none() && tema::link_com(ui, "+ Nova nota", true).clicked() {
+            } else if cx.pode && self.edicao.is_none() && tema::botao_secundario(ui, "+ Nova nota").clicked() {
                 self.edicao = Some(Edicao::nova(projeto));
             }
             ui.add_space(14.0);

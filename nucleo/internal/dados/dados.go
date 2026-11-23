@@ -567,7 +567,68 @@ func migrar(db *sql.DB) error {
 			return err
 		}
 	}
+	// Versão 17: a montagem editada na tela (origem 'sua' no CHECK).
+	if versao < 17 {
+		if err := migrarMontagens(db); err != nil {
+			return fmt.Errorf("preparando as montagens editadas na tela: %w", err)
+		}
+	}
 	return nil
+}
+
+// migrarMontagens leva a tabela montagens à versão 17: a origem 'sua' entra
+// no CHECK. Como em migrarComandos, a tabela é refeita numa transação com as
+// chaves estrangeiras desligadas só durante a troca; o que já estava gravado
+// continua.
+func migrarMontagens(db *sql.DB) error {
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	var definicao string
+	if err := conn.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'montagens'`).Scan(&definicao); err != nil {
+		return err
+	}
+	if strings.Contains(definicao, "'sua'") {
+		// Banco novo: a tabela já nasceu assim.
+		_, err := conn.ExecContext(ctx, `PRAGMA user_version = 17`)
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
+		return err
+	}
+	defer conn.ExecContext(ctx, `PRAGMA foreign_keys = ON`)
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, comando := range []string{
+		`CREATE TABLE montagens_nova (` + colunasTabelaMontagens + `)`,
+		`INSERT INTO montagens_nova (tarefa_id, topico, frase, cartoes, origem, base, montada_em)
+			SELECT tarefa_id, topico, frase, cartoes, origem, base, montada_em FROM montagens`,
+		`DROP TABLE montagens`,
+		`ALTER TABLE montagens_nova RENAME TO montagens`,
+	} {
+		if _, err := tx.ExecContext(ctx, comando); err != nil {
+			return err
+		}
+	}
+	linhas, err := tx.QueryContext(ctx, `PRAGMA foreign_key_check`)
+	if err != nil {
+		return err
+	}
+	problema := linhas.Next()
+	linhas.Close()
+	if problema {
+		return errors.New("a troca da tabela das montagens quebraria referências")
+	}
+	if _, err := tx.ExecContext(ctx, `PRAGMA user_version = 17`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // migrarLousasDaReuniao leva as tabelas lousas e lousa_elementos à versão 15.

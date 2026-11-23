@@ -28,6 +28,9 @@ const LINHAS: usize = 200;
 /// De quanto em quanto tempo a conversa é pedida, com o agente rodando.
 const PASSO: f64 = 1.0;
 const LARGURA_LISTA: f32 = 320.0;
+/// A conversa é uma coluna de leitura no meio do painel: mais larga que
+/// isso, a linha fica longa demais para ler.
+const LARGURA_CONVERSA: f32 = 900.0;
 const VAO: f32 = 12.0;
 const LINHA_TAREFA: f32 = 54.0;
 const ALTURA_CABECA: f32 = 66.0;
@@ -267,20 +270,27 @@ impl Conversas {
         pode_mudar: bool,
         altura_caixa: f32,
         agora: f64,
+        com_lista: bool,
     ) -> Saida {
         self.receber();
         let mut saida = Saida::default();
-        // A escolhida precisa estar na lista (no recorte); senão, nenhuma.
+        // A escolhida precisa existir; sumiu (removida), nenhuma.
         if let Some(id) = self.escolhida
-            && !tarefas.iter().any(|t| t.id == id && no_escopo.contains(&t.projeto_id))
+            && !tarefas.iter().any(|t| t.id == id)
         {
             self.escolhida = None;
         }
-        let lista = Rect::from_min_size(area.min, vec2(LARGURA_LISTA.min(area.width() * 0.36), area.height()));
-        let direita = Rect::from_min_max(pos2(lista.right() + VAO, area.top()), area.max);
-        painel(ui, lista);
+        // Com o painel da barra lateral aberto, a lista das conversas fica
+        // nele e a conversa toma o painel inteiro; recolhido, a lista vem aqui.
+        let direita = if com_lista {
+            let lista = Rect::from_min_size(area.min, vec2(LARGURA_LISTA.min(area.width() * 0.36), area.height()));
+            painel(ui, lista);
+            self.lista(ui, lista, tarefas, no_escopo, rotulos);
+            Rect::from_min_max(pos2(lista.right() + VAO, area.top()), area.max)
+        } else {
+            area
+        };
         painel(ui, direita);
-        self.lista(ui, lista, tarefas, no_escopo, rotulos);
         match self.escolhida.and_then(|id| tarefas.iter().find(|t| t.id == id)) {
             Some(t) => {
                 let agente = agente_da(t);
@@ -289,7 +299,8 @@ impl Conversas {
             }
             None => {
                 self.papo = None;
-                self.sem_escolha(ui, direita, tarefas.iter().any(|t| no_escopo.contains(&t.projeto_id)), pode_mudar, &mut saida);
+                let ha = tarefas.iter().any(|t| no_escopo.contains(&t.projeto_id));
+                self.sem_escolha(ui, direita, ha, com_lista, pode_mudar, &mut saida);
             }
         }
         saida
@@ -393,8 +404,10 @@ impl Conversas {
             return;
         };
         // A caixa de mensagem no pé; acima dela, a conversa.
-        let caixa = Rect::from_min_max(pos2(rect.left() + MARGEM, rect.bottom() - MARGEM - altura_caixa), pos2(rect.right() - MARGEM, rect.bottom() - MARGEM));
-        let corpo = Rect::from_min_max(pos2(rect.left() + MARGEM, rect.top() + ALTURA_CABECA + 6.0), pos2(rect.right() - MARGEM, caixa.top() - 10.0));
+        let largura = (rect.width() - 2.0 * MARGEM).min(LARGURA_CONVERSA);
+        let x0 = rect.center().x - largura / 2.0;
+        let caixa = Rect::from_min_max(pos2(x0, rect.bottom() - MARGEM - altura_caixa), pos2(x0 + largura, rect.bottom() - MARGEM));
+        let corpo = Rect::from_min_max(pos2(x0, rect.top() + ALTURA_CABECA + 6.0), pos2(x0 + largura, caixa.top() - 10.0));
         let mut clicado = None;
         let mut opcao = None;
         let Some(papo) = self.papo.as_ref() else { return };
@@ -452,12 +465,11 @@ impl Conversas {
         let pintor = ui.painter().clone();
         let pintor = &pintor;
         let faixa = Rect::from_min_size(pos2(rect.left() + MARGEM, rect.top()), vec2(rect.width() - 2.0 * MARGEM, ALTURA_CABECA));
-        // Os botões à direita, na linha do título (medidos antes, para o
-        // título não passar por baixo); a segunda linha fica com a largura toda.
-        let linha_titulo = Rect::from_min_size(faixa.min, vec2(faixa.width(), 44.0));
-        let mut direita = ui.new_child(egui::UiBuilder::new().id_salt(("cabeca-conversa", t.id)).max_rect(linha_titulo).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        // Os botões à direita, centrados nas duas linhas do cabeçalho
+        // (medidos antes, para o título não passar por baixo).
+        let bloco = Rect::from_min_size(faixa.min, vec2(faixa.width(), ALTURA_CABECA - 6.0));
+        let mut direita = ui.new_child(egui::UiBuilder::new().id_salt(("cabeca-conversa", t.id)).max_rect(bloco).layout(egui::Layout::right_to_left(egui::Align::Center)));
         direita.spacing_mut().item_spacing.x = 8.0;
-        let mut largura_botoes = 0.0;
         if pode_mudar {
             let rotulo = if agente.is_some() { "Nova conversa" } else { "Começar uma conversa" };
             let r = tema::botao_secundario(&mut direita, rotulo).on_hover_text("Abre outro agente nesta tarefa, numa conversa nova ou numa guardada do Claude Code");
@@ -470,11 +482,11 @@ impl Conversas {
                     saida.acoes.push(Acao::Iniciar(a.id));
                 }
             }
-            if tema::link_em_linha(&mut direita, "Abrir a tarefa").clicked() {
-                saida.acoes.push(Acao::AbrirTarefa(t.id));
-            }
-            largura_botoes = faixa.right() - direita.min_rect().left() + 12.0;
         }
+        if tema::botao_secundario(&mut direita, "Abrir a tarefa").on_hover_text("O painel da tarefa: terminal, arquivos, lousa e o resto").clicked() {
+            saida.acoes.push(Acao::AbrirTarefa(t.id));
+        }
+        let largura_botoes = faixa.right() - direita.min_rect().left() + 12.0;
         let x = faixa.left();
         let largura_texto = faixa.width() - largura_botoes;
         texto_cortado(pintor, pos2(x, faixa.top() + 22.0), &t.titulo, forte(15.0), p.texto, largura_texto);
@@ -506,9 +518,13 @@ impl Conversas {
     }
 
     /// Nenhuma tarefa escolhida: o convite, no meio do painel.
-    fn sem_escolha(&mut self, ui: &mut egui::Ui, rect: Rect, ha_tarefas: bool, pode_mudar: bool, saida: &mut Saida) {
+    fn sem_escolha(&mut self, ui: &mut egui::Ui, rect: Rect, ha_tarefas: bool, com_lista: bool, pode_mudar: bool, saida: &mut Saida) {
         let p = cores();
-        let texto = if ha_tarefas { "Escolha uma tarefa na lista para ver a conversa com o agente dela." } else { "Ainda não há tarefas por aqui." };
+        let texto = match (ha_tarefas, com_lista) {
+            (false, _) => "Ainda não há tarefas por aqui.",
+            (true, true) => "Escolha uma tarefa na lista para ver a conversa com o agente dela.",
+            (true, false) => "Escolha uma conversa na barra lateral para ver o que o agente escreveu.",
+        };
         let centro = Rect::from_center_size(rect.center(), vec2((rect.width() - 80.0).min(380.0), 110.0));
         let mut filho = ui.new_child(egui::UiBuilder::new().id_salt("conversas-vazio").max_rect(centro).layout(egui::Layout::top_down(egui::Align::Center)));
         filho.label(egui::RichText::new("Conversas").size(15.0).strong().color(p.texto));
@@ -576,6 +592,115 @@ fn linha_da_tarefa(pintor: &egui::Painter, rect: Rect, t: &Tarefa, rotulos: Opti
     texto_cortado(pintor, pos2(x, rect.top() + 38.0), &partes.join(" · "), FontId::proportional(11.5), cor_sub, largura - largura_hora);
     if largura_hora > 0.0 {
         pintor.galley(pos2(rect.right() - 10.0 - g_hora.size().x, rect.top() + 38.0 - g_hora.size().y / 2.0), g_hora, p.suave);
+    }
+}
+
+/// A altura de uma conversa na lista do painel da barra lateral.
+pub const LINHA_PAINEL: f32 = 46.0;
+
+/// As conversas do workspace no painel da barra lateral: as tarefas que
+/// têm agente, nos mesmos grupos da aba (quem espera você primeiro), em
+/// linhas de título e agente. Com mais de seis, um campo de busca em cima.
+/// Devolve a tarefa clicada.
+pub fn lista_no_painel(
+    ui: &mut egui::Ui,
+    tarefas: &[Tarefa],
+    projetos: &HashSet<i64>,
+    escolhida: Option<i64>,
+    busca: &mut String,
+    rotulos: Option<&HashMap<i64, String>>,
+) -> Option<i64> {
+    let p = cores();
+    let com_agente: Vec<usize> = tarefas.iter().enumerate().filter(|(_, t)| projetos.contains(&t.projeto_id) && !t.agentes.is_empty()).map(|(i, _)| i).collect();
+    if com_agente.is_empty() {
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+        ui.painter().text(r.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, "Nenhuma conversa ainda.", FontId::proportional(12.0), p.suave);
+        return None;
+    }
+    if com_agente.len() > 6 {
+        let largura = ui.available_width() - 8.0;
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.add_space(4.0);
+            let campo = ui.add(
+                egui::TextEdit::singleline(busca)
+                    .id(Id::new("painel-busca-conversa"))
+                    .hint_text("Buscar conversa")
+                    .desired_width(largura)
+                    .margin(egui::Margin::symmetric(10, 5)),
+            );
+            if campo.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                busca.clear();
+            }
+        });
+        ui.add_space(4.0);
+    } else {
+        busca.clear();
+    }
+    let termo = busca.trim().to_lowercase();
+    let mut indices: Vec<usize> = com_agente.into_iter().filter(|&i| termo.is_empty() || tarefas[i].titulo.to_lowercase().contains(&termo)).collect();
+    indices.sort_by_key(|&i| (grupo_da(&tarefas[i]), std::cmp::Reverse(tarefas[i].id)));
+    if indices.is_empty() {
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+        ui.painter().text(r.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, "Nenhuma conversa com esse nome.", FontId::proportional(12.0), p.suave);
+        return None;
+    }
+    let mut escolher = None;
+    let mut grupo_atual = None;
+    let largura = ui.available_width();
+    for i in indices {
+        let t = &tarefas[i];
+        let g = grupo_da(t);
+        // Os grupos se separam por um respiro (a seção já tem o título;
+        // o estado está na linha de cada conversa).
+        if grupo_atual.is_some_and(|atual| atual != g) {
+            ui.add_space(8.0);
+        }
+        grupo_atual = Some(g);
+        let (rect, r) = ui.allocate_exact_size(vec2(largura, LINHA_PAINEL), Sense::click());
+        let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if escolhida == Some(t.id) {
+            ui.painter().rect_filled(rect, CornerRadius::same(tema::RAIO_CONTROLE), tema::fundo_escolhido());
+        } else if r.hovered() {
+            ui.painter().rect_filled(rect, CornerRadius::same(tema::RAIO_CONTROLE), p.realce);
+        }
+        linha_compacta(ui.painter(), rect, t, rotulos);
+        if r.on_hover_text(&t.titulo).clicked() {
+            escolher = Some(t.id);
+        }
+    }
+    escolher
+}
+
+/// Uma conversa no painel: a marca, o título e, embaixo, o agente com o
+/// estado (em âmbar quando espera você) e a hora à direita.
+fn linha_compacta(pintor: &egui::Painter, rect: Rect, t: &Tarefa, rotulos: Option<&HashMap<i64, String>>) {
+    let p = cores();
+    let concluida = t.coluna == Coluna::Concluido;
+    let (cor, _, marca) = tema::estado_da_tarefa(t.coluna.chave(), t.erro.is_some(), false);
+    tema::marca(pintor, pos2(rect.left() + 17.0, rect.top() + 16.0), 4.0, cor, marca);
+    let agente = agente_da(t);
+    let (estado, hora) = agente.map(|a| a.estado_curto()).unwrap_or_default();
+    let hora = hora.trim_start_matches([' ', '·']).trim().to_string();
+    let g_hora = pintor.layout_no_wrap(hora, FontId::proportional(10.5), p.suave);
+    let largura_hora = if g_hora.size().x > 0.0 { g_hora.size().x + 6.0 } else { 0.0 };
+    let x = rect.left() + 30.0;
+    let largura = rect.right() - 8.0 - x;
+    let espera = t.motivo.is_some() && !concluida;
+    let fonte = if espera { forte(12.5) } else { FontId::proportional(12.5) };
+    let cor_titulo = if concluida { p.suave } else { p.texto };
+    texto_cortado(pintor, pos2(x, rect.top() + 16.0), &t.titulo, fonte, cor_titulo, largura);
+    let mut partes: Vec<String> = Vec::new();
+    if let Some(nome) = rotulos.and_then(|r| r.get(&t.projeto_id)) {
+        partes.push(nome.clone());
+    }
+    if let Some(a) = agente {
+        partes.push(format!("{} · {}", a.nome(), estado.to_lowercase()));
+    }
+    let cor_sub = if espera { p.alerta } else { p.suave };
+    texto_cortado(pintor, pos2(x, rect.top() + 33.0), &partes.join(" · "), FontId::proportional(11.0), cor_sub, largura - largura_hora);
+    if largura_hora > 0.0 {
+        pintor.galley(pos2(rect.right() - 8.0 - g_hora.size().x, rect.top() + 33.0 - g_hora.size().y / 2.0), g_hora, p.suave);
     }
 }
 

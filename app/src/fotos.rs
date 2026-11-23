@@ -173,7 +173,11 @@ fn harness(largura: f32, altura: f32, mut tela: impl FnMut(&mut egui::Ui) + 'sta
         }
         tela(ui);
     });
-    h.run();
+    // Passos contados: uma caixa de mensagem com o cursor piscando pede
+    // quadros sem parar, e `run()` desistiria.
+    for _ in 0..3 {
+        h.step();
+    }
     h
 }
 
@@ -339,7 +343,7 @@ fn conversas_lista_e_conversa() {
     let mut h = harness(1600.0, 900.0, move |ui| {
         ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
         let area = ui.max_rect().shrink(20.0);
-        let saida = c.mostrar(ui, area, &tarefas, &no_escopo, Some(&rotulos), true, caixa.altura(), 0.0);
+        let saida = c.mostrar(ui, area, &tarefas, &no_escopo, Some(&rotulos), true, caixa.altura(), 0.0, true);
         if let Some(cx) = saida.caixa
             && let Some(t) = tarefas.iter().find(|t| t.id == cx.tarefa)
         {
@@ -357,7 +361,7 @@ fn conversas_sem_agente() {
     let mut h = harness(1600.0, 900.0, move |ui| {
         ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
         let area = ui.max_rect().shrink(20.0);
-        c.mostrar(ui, area, &tarefas, &no_escopo, None, true, 78.0, 0.0);
+        c.mostrar(ui, area, &tarefas, &no_escopo, None, true, 78.0, 0.0, false);
     });
     foto(&mut h, "conversas-sem-agente");
 }
@@ -375,10 +379,15 @@ fn tarefa_arquivos_comeco() {
         arquivos: vec![mudanca("src/carrinho/desconto.ts", "M", 4, 1), mudanca("src/carrinho/desconto.test.ts", "M", 18, 0), mudanca("src/telas/Cupom.tsx", "A", 40, 0)],
         mais: false,
     };
-    let mut aba = arquivos::AbaArquivos::de_teste(62, raiz, mudancas);
+    let mut aba = arquivos::AbaArquivos::de_teste(api::Origem::Tarefa(62), raiz, mudancas);
+    let lugares = vec![
+        arquivos::Lugar { origem: api::Origem::Tarefa(62), nome: "Esta tarefa (a cópia dela)".into(), pasta: "/home/voce/projetos/loja-web-62".into() },
+        arquivos::Lugar { origem: api::Origem::Projeto(1), nome: "loja-web inteiro".into(), pasta: "/home/voce/projetos/loja-web".into() },
+        arquivos::Lugar { origem: api::Origem::Projeto(2), nome: "api-pedidos".into(), pasta: "/home/voce/projetos/api-pedidos".into() },
+    ];
     let mut h = harness(1600.0, 900.0, move |ui| {
         ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
-        aba.mostrar(ui, ui.max_rect().shrink(20.0), "/home/ana/projetos/loja-web", None);
+        aba.mostrar(ui, ui.max_rect().shrink(20.0), &lugares, None);
     });
     foto(&mut h, "tarefa-arquivos-comeco");
 }

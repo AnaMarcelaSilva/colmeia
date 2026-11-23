@@ -606,7 +606,7 @@ func TestMigracaoDoTemaFosco(t *testing.T) {
 	defer b2.Fechar()
 	var versao int
 	b2.db.QueryRow(`PRAGMA user_version`).Scan(&versao)
-	if versao != 16 {
+	if versao != 17 {
 		t.Errorf("versão: %d", versao)
 	}
 	if err := b2.DefinirTema(ctx, p.ID, "fosco"); err != nil {
@@ -672,7 +672,7 @@ func TestMigracaoDaDailyComTarefaRemovida(t *testing.T) {
 	defer b2.Fechar()
 	var versao int
 	b2.db.QueryRow(`PRAGMA user_version`).Scan(&versao)
-	if versao != 16 {
+	if versao != 17 {
 		t.Errorf("versão: %d", versao)
 	}
 	fora, err := b2.ForaDaDaily(ctx, p.ID, hoje)
