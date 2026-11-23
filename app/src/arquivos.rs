@@ -68,6 +68,8 @@ pub struct AbaArquivos {
     arvore: gaveta::Arvore,
     /// A busca é uma só: pelo nome ou, com `modo_codigo`, no código.
     modo_codigo: bool,
+    /// O README da raiz já abriu sozinho (uma vez por lugar).
+    abriu_leia_me: bool,
     nome: String,
     nomes: Estado<api::BuscaNome>,
     texto: String,
@@ -102,6 +104,7 @@ impl AbaArquivos {
             origem,
             arvore: gaveta::Arvore::nova(ctx, origem),
             modo_codigo: false,
+            abriu_leia_me: false,
             nome: String::new(),
             nomes: Estado::Nada,
             texto: String::new(),
@@ -135,6 +138,7 @@ impl AbaArquivos {
             origem,
             arvore: gaveta::Arvore::de_teste(origem, raiz),
             modo_codigo: false,
+            abriu_leia_me: true,
             nome: String::new(),
             nomes: Estado::Nada,
             texto: String::new(),
@@ -209,6 +213,7 @@ impl AbaArquivos {
         self.erro_envio = None;
         self.recentes.clear();
         self.ultimo_aberto = None;
+        self.abriu_leia_me = false;
         self.pedir_mudancas(ctx);
         self.pedir_github(ctx);
     }
@@ -385,6 +390,7 @@ impl AbaArquivos {
     /// nome do editor, se houver.
     pub fn mostrar(&mut self, ui: &mut egui::Ui, area: Rect, lugares: &[Lugar], editor: Option<&str>) -> Option<PedidoGaveta> {
         self.receber();
+        self.abrir_leia_me(ui.ctx());
         self.lembrar_aberto();
         let lado = (area.width() * 0.26).clamp(260.0, 340.0);
         let vao = 12.0;
@@ -420,9 +426,9 @@ impl AbaArquivos {
             return pedido;
         }
         // Só com git há o que mudou; sem, a árvore vai direto.
-        let com_git = !matches!(&self.mudancas, Estado::Erro(_));
+        let n = self.quantas_mudaram().unwrap_or(0);
+        let com_git = !matches!(&self.mudancas, Estado::Erro(_)) && (n > 0 || self.so_mudou);
         if com_git {
-            let n = self.quantas_mudaram().unwrap_or(0);
             let rotulo_mudou = format!("Mudou {n}");
             if let Some(i) = tema::segmentado_com_largura(ui, &["Pasta", &rotulo_mudou], usize::from(self.so_mudou), Some(ui.available_width())) {
                 self.so_mudou = i == 1;
@@ -449,6 +455,22 @@ impl AbaArquivos {
         pedido
     }
 
+    /// Sem nada aberto, o README da raiz abre sozinho, uma vez: o meio
+    /// começa com o que o projeto diz de si, não vazio.
+    fn abrir_leia_me(&mut self, ctx: &egui::Context) {
+        if self.abriu_leia_me || self.arvore.aberto().is_some() {
+            return;
+        }
+        let Some(raiz) = self.arvore.raiz() else { return };
+        self.abriu_leia_me = true;
+        let leia_me = raiz.entradas.iter().find(|e| !e.pasta && !e.link && e.nome.to_lowercase().starts_with("readme") && e.nome.to_lowercase().ends_with(".md")).map(|e| e.nome.clone());
+        if let Some(nome) = leia_me {
+            self.abrir(ctx, &nome, None, false);
+            // Aberto por conta própria, não entra nos "abertos há pouco".
+            self.ultimo_aberto = Some(nome);
+        }
+    }
+
     fn lugar_atual<'a>(&self, lugares: &'a [Lugar]) -> Option<&'a Lugar> {
         lugares.iter().find(|l| l.origem == self.origem).or(lugares.first())
     }
@@ -471,7 +493,7 @@ impl AbaArquivos {
                 {
                     pedido = Some(PedidoGaveta::AbrirPasta(l.pasta.clone()));
                 }
-                if tema::botao_icone(ui, tema::Icone::Atualizar, 28.0).on_hover_text("Ler a pasta de novo").clicked() {
+                if tema::botao_icone(ui, tema::Icone::Ciclo, 28.0).on_hover_text("Ler a pasta de novo").clicked() {
                     self.arvore.atualizar(&ctx);
                     self.pedir_mudancas(&ctx);
                 }
@@ -479,7 +501,15 @@ impl AbaArquivos {
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     let nome = atual.as_ref().map(|l| l.nome.as_str()).unwrap_or("Arquivos");
                     if lugares.len() > 1 {
-                        let r = tema::chip_com_largura(ui, "Onde", nome, false, largura).on_hover_text(atual.as_ref().map(|l| l.pasta.clone()).unwrap_or_default());
+                        // O nome do lugar como cabeçalho do explorador, com a
+                        // seta: clicar troca de lugar.
+                        let (rect, r) = ui.allocate_exact_size(vec2(largura, 28.0), Sense::click());
+                        let r = r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(atual.as_ref().map(|l| l.pasta.clone()).unwrap_or_default());
+                        tema::fundo_ao_passar(ui, &r, rect, tema::RAIO_ETIQUETA, true);
+                        let g = tema::cortar(ui.painter(), nome, egui::TextFormat::simple(forte(14.0), p.texto), rect.width() - 30.0, 1, true);
+                        ui.painter().galley(pos2(rect.left() + 6.0, rect.center().y - g.size().y / 2.0), g.clone(), p.texto);
+                        let c = pos2(rect.left() + 6.0 + g.size().x + 12.0, rect.center().y + 0.5);
+                        ui.painter().add(egui::Shape::convex_polygon(vec![c + vec2(-3.5, -1.5), c + vec2(3.5, -1.5), c + vec2(0.0, 2.5)], p.suave, Stroke::NONE));
                         egui::Popup::menu(&r).show(|ui| {
                             ui.set_min_width(260.0);
                             for l in lugares {
@@ -491,7 +521,7 @@ impl AbaArquivos {
                         });
                     } else {
                         let (rect, _) = ui.allocate_exact_size(vec2(largura, 28.0), Sense::hover());
-                        texto_cortado(ui.painter(), pos2(rect.left() + 4.0, rect.center().y), nome, forte(13.0), p.texto, rect.width() - 4.0);
+                        texto_cortado(ui.painter(), pos2(rect.left() + 6.0, rect.center().y), nome, forte(14.0), p.texto, rect.width() - 6.0);
                     }
                 });
             });

@@ -261,6 +261,14 @@ impl Arvore {
     }
 
     /// O arquivo aberto na pré-visualização, se houver.
+    /// A raiz, se já foi lida.
+    pub fn raiz(&self) -> Option<&api::ListaArquivos> {
+        match self.pastas.get("") {
+            Some(EstadoPasta::Pronta(l)) => Some(l),
+            _ => None,
+        }
+    }
+
     pub fn aberto(&self) -> Option<&str> {
         self.previa.as_ref().map(|p| p.caminho.as_str())
     }
