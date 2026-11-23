@@ -245,7 +245,10 @@ impl Registro {
                     vec2(ui.available_width(), alt),
                     if op.arrastavel && op.conectado && !s.removida { Sense::click_and_drag() } else { Sense::click() },
                 );
-                ui.add_space(2.0);
+                // O item desenha um pouco para dentro da coluna, com respiro
+                // entre um e outro; a área de clique segue inteira.
+                let r = r.shrink2(vec2(4.0, 0.0));
+                ui.add_space(4.0);
                 if !ui.is_rect_visible(r) {
                     continue;
                 }
@@ -301,15 +304,13 @@ impl Registro {
                     tema::desenhar_icone(pintor, pos2(direita - 7.0, meio), Icone::Imagem, tom(p.suave));
                     largura -= 20.0;
                 }
+                // A apresentada fica em cinza (o visto já diz o que ela é);
+                // a escolhida, em seminegrito. Sem fio por baixo do título.
                 let apagado = s.apresentada && !ativa;
                 let cor_titulo = tom(if apagado { p.suave } else { p.texto });
                 let fonte = if ativa { forte(13.5) } else { FontId::proportional(13.5) };
                 let y_titulo = if op.compacta { meio - 9.0 } else { meio - 8.0 };
-                let cortou = texto_cortado(pintor, pos2(x, y_titulo), topico(s), fonte.clone(), cor_titulo, largura);
-                if apagado {
-                    let w = tema::cortar(pintor, topico(s), egui::TextFormat::simple(fonte, cor_titulo), largura, 1, true).size().x;
-                    pintor.line_segment([pos2(x, y_titulo + 9.5), pos2(x + w, y_titulo + 9.5)], Stroke::new(1.0, p.suave.gamma_multiply(0.7)));
-                }
+                let cortou = texto_cortado(pintor, pos2(x, y_titulo), topico(s), fonte, cor_titulo, largura);
                 if !op.compacta {
                     let sub = format!("#{} · {}", s.tarefa_id, s.titulo.trim_end_matches('.'));
                     texto_cortado(pintor, pos2(x, meio + 8.0), &sub, FontId::proportional(11.5), tom(p.suave), largura);

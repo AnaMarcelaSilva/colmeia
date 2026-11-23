@@ -105,7 +105,7 @@ pub const ESCURO: Paleta = Paleta {
     alerta: rgb(0xf1b65f),
     erro: rgb(0xf4707c),
     concluido: rgb(0x72b7f5),
-    favo: Color32::from_rgba_premultiplied(13, 13, 14, 13),
+    favo: Color32::from_rgba_premultiplied(9, 9, 10, 9),
     luz: rgba(0xffffff, 13),
     gradiente: [rgb(0x1a1436), rgb(0x0e0f1b), rgb(0x0b0d15)],
     brilho: rgba(0xae8ff7, 51),
@@ -2210,7 +2210,7 @@ impl Favo {
 
 /// Raio do cartão principal e a distância dele até a borda da janela.
 pub const RAIO_MOLDURA: u8 = 18;
-pub const MARGEM_MOLDURA: f32 = 10.0;
+pub const MARGEM_MOLDURA: f32 = 8.0;
 
 /// Fundo da janela: gradiente de 35° em três pontos com o brilho do destaque
 /// no canto de baixo à esquerda, numa malha de vértices só (o egui interpola

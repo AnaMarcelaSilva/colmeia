@@ -252,7 +252,7 @@ pub fn mostrar_resumo(ui: &mut egui::Ui, r: Resumo, foco: &mut Option<Grupo>) {
             let fundo = tema::cor_animada(ui, resposta.id.with("ativo"), ativo, base, cor.gamma_multiply(0.16));
             let fundo = if resposta.hovered() && !ativo { tema::misturar(fundo, p.realce, 0.6) } else { fundo };
             let borda = tema::cor_animada(ui, resposta.id.with("borda"), ativo, Color32::TRANSPARENT, cor.gamma_multiply(0.5));
-            ui.painter().rect(rect, CornerRadius::same(13), fundo, Stroke::new(1.0, borda), StrokeKind::Inside);
+            ui.painter().rect(rect, CornerRadius::same(tema::RAIO_SUPERFICIE), fundo, Stroke::new(1.0, borda), StrokeKind::Inside);
             tema::ponto(ui.painter(), pos2(rect.left() + 14.0, rect.center().y), 3.5, estado);
             let cor_texto = if g == Grupo::Espera {
                 p.alerta
