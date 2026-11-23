@@ -810,13 +810,7 @@ pub fn botao_principal(ui: &mut egui::Ui, texto: &str, ativo: bool) -> Response 
     let p = cores();
     let galeria = ui.painter().layout_no_wrap(texto.to_owned(), forte(13.0), p.texto);
     let (rect, resposta) = ui.allocate_exact_size(vec2(galeria.size().x + 28.0, ALTURA_BOTAO), if ativo { Sense::click() } else { Sense::hover() });
-    let cor = if !ativo {
-        p.suave
-    } else if claro() {
-        Color32::WHITE
-    } else {
-        p.fundo
-    };
+    let cor = if ativo { Color32::WHITE } else { p.suave };
     if ativo {
         pilula_de_destaque(ui, rect, resposta.id, resposta.hovered(), resposta.is_pointer_button_down_on());
     } else {
@@ -829,24 +823,31 @@ pub fn botao_principal(ui: &mut egui::Ui, texto: &str, ativo: bool) -> Response 
     if ativo { resposta.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resposta }
 }
 
-/// O fundo de um botão principal: a sombra de 1 px por baixo, o
-/// preenchimento e o brilho na metade de cima. O mesmo desenho em todo
-/// botão de destaque, para a tela inteira ter um só.
+/// O fundo de um botão principal: um violeta cheio (o destaque do tema
+/// escuro é um lilás claro, bom para texto e ícones, mas lavado como
+/// fundo de botão), a sombra de 1 px por baixo e o texto branco. Com o
+/// mouse em cima clareia um pouco; apertado, escurece.
 pub fn pilula_de_destaque(ui: &egui::Ui, rect: Rect, id: egui::Id, em_cima: bool, apertado: bool) {
     let p = cores();
     let raio = CornerRadius::same(RAIO_CONTROLE);
-    let claro_em_cima = misturar(p.destaque, Color32::WHITE, if claro() { 0.1 } else { 0.14 });
-    let mut fundo = cor_animada(ui, id.with("mouse"), em_cima, p.destaque, claro_em_cima);
+    let base = cor_do_botao_principal();
+    let claro_em_cima = misturar(base, Color32::WHITE, 0.1);
+    let mut fundo = cor_animada(ui, id.with("mouse"), em_cima, base, claro_em_cima);
     if apertado {
-        fundo = misturar(p.destaque, Color32::BLACK, 0.12);
+        fundo = misturar(base, Color32::BLACK, 0.18);
     }
     let pintor = ui.painter();
-    pintor.rect_filled(rect.translate(vec2(0.0, 1.0)), raio, Color32::from_black_alpha(if claro() { 28 } else { 70 }));
+    pintor.rect_filled(rect.translate(vec2(0.0, 1.0)), raio, Color32::from_black_alpha(if claro() { 30 } else { 90 }));
     pintor.rect_filled(rect, raio, fundo);
-    // O brilho: a metade de cima, um pouco mais clara, recortada na pílula.
-    let brilho = pintor.with_clip_rect(Rect::from_min_max(rect.min, pos2(rect.right(), rect.center().y)).intersect(pintor.clip_rect()));
-    brilho.rect_filled(rect.shrink(1.0), raio, Color32::from_white_alpha(if claro() { 22 } else { 16 }));
-    pintor.rect_stroke(rect, raio, Stroke::new(1.0, Color32::from_white_alpha(if claro() { 30 } else { 22 })), egui::StrokeKind::Inside);
+    pintor.rect_stroke(rect, raio, Stroke::new(1.0, misturar(fundo, Color32::WHITE, 0.12)), egui::StrokeKind::Inside);
+    let _ = p;
+}
+
+/// A cor cheia do botão principal: o destaque do tema claro (um violeta
+/// fundo) em todos os temas, para o texto branco ter contraste.
+pub fn cor_do_botao_principal() -> Color32 {
+    let p = cores();
+    if claro() { p.destaque } else { misturar(p.destaque, Color32::from_rgb(0x5b, 0x35, 0xd5), 0.8) }
 }
 
 /// Botão secundário: pílula discreta, sem seta (para ações, não para menus).
