@@ -868,42 +868,109 @@ impl AbaArquivos {
             self.comeco(ui);
             return None;
         };
-        // A troca entre o arquivo e o diff, com o selo de só leitura.
-        let mut trocar = None;
-        ui.horizontal(|ui| {
-            ui.set_height(34.0);
-            if let Some(i) = tema::segmentado(ui, &["Arquivo", "Mudanças"], usize::from(self.ver_diff)) {
-                trocar = Some(i == 1);
-            }
-            ui.add_space(8.0);
-            if let Some(m) = self.mudadas.get(&caminho) {
-                let texto = match m.estado.as_str() {
-                    "A" => "novo nesta branch",
-                    "D" => "apagado nesta branch",
-                    _ => "mudou nesta branch",
-                };
-                ui.label(egui::RichText::new(texto).size(12.0).color(cor_da_mudanca(&m.estado)));
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                tema::etiqueta_ui(ui, "Só leitura", tema::fonte_etiqueta(), p.suave);
+        let Some(info) = self.arvore.info_da_previa() else {
+            self.comeco(ui);
+            return None;
+        };
+        // A linha da aba, como num editor: a aba com o ícone, o nome e o ×;
+        // à direita, Ler ou Código (markdown), Mudanças (se mudou) e o menu.
+        let mut pedido = None;
+        let mudanca = self.mudadas.get(&caminho).map(|m| m.estado.clone());
+        let topo = ui.cursor().top();
+        let (faixa, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+        let mut barra = ui.new_child(egui::UiBuilder::new().id_salt(("aba-arquivo", self.origem)).max_rect(faixa).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        barra.spacing_mut().item_spacing.x = 6.0;
+        let nome = caminho.rsplit('/').next().unwrap_or(&caminho).to_string();
+        let icone = gaveta::icone_do_arquivo(&nome);
+        let g = barra.painter().layout_no_wrap(nome.clone(), FontId::proportional(13.0), p.texto);
+        let largura_aba = (g.size().x + 30.0 + 24.0).min(faixa.width() * 0.6);
+        let (aba, r) = barra.allocate_exact_size(vec2(largura_aba, 30.0), Sense::hover());
+        barra.painter().rect(aba, CornerRadius { nw: tema::RAIO_ETIQUETA, ne: tema::RAIO_ETIQUETA, sw: 0, se: 0 }, p.terminal_fundo, Stroke::new(1.0, p.borda), StrokeKind::Inside);
+        barra.painter().rect_filled(Rect::from_min_size(aba.min + vec2(1.0, 0.0), vec2(aba.width() - 2.0, 2.0)), CornerRadius::ZERO, p.destaque);
+        tema::desenhar_icone(barra.painter(), pos2(aba.left() + 14.0, aba.center().y), icone, p.suave);
+        texto_cortado(barra.painter(), pos2(aba.left() + 26.0, aba.center().y), &nome, FontId::proportional(13.0), p.texto, aba.width() - 26.0 - 24.0);
+        let x = Rect::from_center_size(pos2(aba.right() - 13.0, aba.center().y), vec2(20.0, 20.0));
+        let fechar = barra.interact(x, barra.id().with("fechar-aba"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Fechar (Esc)");
+        tema::desenhar_icone(barra.painter(), x.center(), tema::Icone::Fechar, if fechar.hovered() { p.texto } else { p.suave });
+        let mut dica = caminho.clone();
+        if !info.meta.is_empty() {
+            dica = format!("{dica}\n{}", info.meta);
+        }
+        if info.cortado {
+            dica.push_str("\nMostrando os primeiros 256 KB");
+        }
+        r.on_hover_text(dica);
+        let mut trocar_diff = None;
+        let mut ler = None;
+        barra.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            // O menu das ações.
+            let menu = tema::botao_icone(ui, tema::Icone::Mais, 28.0).on_hover_text("Abrir no editor, no sistema, citar");
+            egui::Popup::menu(&menu).show(|ui| {
+                ui.set_min_width(220.0);
+                let pronta = !info.absoluto.is_empty();
+                if let Some(nome_editor) = editor
+                    && tema::opcao_menu_com(ui, &format!("Abrir no {nome_editor}"), None, pronta)
+                {
+                    pedido = Some(PedidoGaveta::AbrirNoEditor(info.absoluto.clone(), info.linha));
+                    ui.close();
+                }
+                if crate::sistema::abre_no_sistema(&nome) && tema::opcao_menu_com(ui, "Abrir no sistema", None, pronta) {
+                    pedido = Some(PedidoGaveta::AbrirNoSistema(info.absoluto.clone()));
+                    ui.close();
+                }
+                if tema::opcao_menu_com(ui, "Citar na mensagem", None, true) {
+                    pedido = Some(PedidoGaveta::Citar(format!("@{caminho}")));
+                    ui.close();
+                }
             });
+            if let Some(estado) = &mudanca {
+                let rotulo = match estado.as_str() {
+                    "A" => "Novo",
+                    "D" => "Apagado",
+                    _ => "Mudanças",
+                };
+                if tema::chip_alternar(ui, rotulo, self.ver_diff).on_hover_text("O diff contra a branch base").clicked() {
+                    trocar_diff = Some(!self.ver_diff);
+                }
+            }
+            if info.markdown && !self.ver_diff
+                && let Some(i) = tema::segmentado(ui, &["Ler", "Código"], usize::from(!info.ler))
+            {
+                ler = Some(i == 0);
+            }
         });
-        match trocar {
-            Some(true) if !self.ver_diff => {
+        let _ = topo;
+        if fechar.clicked() || (ui.input(|i| i.key_pressed(Key::Escape)) && ui.ctx().memory(|m| m.focused().is_none())) {
+            self.arvore.fechar_previa();
+            self.ver_diff = false;
+            return pedido;
+        }
+        if let Some(l) = ler {
+            self.arvore.ler_markdown(l);
+        }
+        match trocar_diff {
+            Some(true) => {
                 self.ver_diff = true;
                 self.pedir_diff(&ctx, &caminho, false);
             }
             Some(false) => self.ver_diff = false,
-            _ => {}
+            None => {}
         }
         if self.ver_diff {
             // O diff que veio é de outro arquivo (a árvore abriu outro): pede o deste.
             if self.diff.as_ref().is_none_or(|(c, _)| *c != caminho) {
                 self.pedir_diff(&ctx, &caminho, false);
             }
-            return self.diff(ui, &caminho, editor);
+            return self.diff(ui, &caminho, editor).or(pedido);
         }
-        self.arvore.mostrar_previa(ui, editor)
+        // O conteúdo vai de borda a borda da coluna (a margem de 12 de
+        // dentro é desfeita; o recorte da coluna segura 2 px).
+        let max = ui.max_rect();
+        let corpo = Rect::from_min_max(pos2(max.left() - 10.0, ui.cursor().top()), pos2(max.right() + 10.0, max.bottom() + 10.0));
+        self.arvore.mostrar_previa(ui, corpo);
+        ui.allocate_rect(corpo, Sense::hover());
+        pedido
     }
 
     /// O meio sem arquivo aberto. No centro, um bloco com as três buscas
