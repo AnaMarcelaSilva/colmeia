@@ -377,7 +377,9 @@ func (s *Servidor) mensagemDoEvento(e dados.Evento) map[string]any {
 		ler(&m)
 		m["tipo"] = e.Tipo
 		return m
-	case "tarefa.atualizada", "tarefa.copia", "tarefa.transferida":
+	case "tarefa.atualizada", "tarefa.copia", "tarefa.transferida", "tarefa.virou_tarefa":
+		// A conversa que virou tarefa chega à tela como uma atualização: o
+		// cartão aparece no quadro com o tipo novo.
 		var d struct {
 			Tarefa dados.Tarefa `json:"tarefa"`
 			Origem string       `json:"origem"`

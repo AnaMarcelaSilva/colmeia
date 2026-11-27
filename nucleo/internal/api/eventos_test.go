@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,8 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/canal"
+	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/dados"
+	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/sessoes"
 )
 
 // ouvinte lê o WebSocket de eventos de um perfil.
@@ -553,5 +556,79 @@ func TestAbasDaTarefaLinhaDescricaoEArquivos(t *testing.T) {
 	}
 	if status, _ := pedir(t, "GET", srv.URL+"/v1/tarefas/1/mudancas/arquivo?caminho=../fora", nil); status != http.StatusBadRequest {
 		t.Errorf("caminho de fora: %d", status)
+	}
+}
+
+// Retomar a conversa numa tarefa concluída reabre a tarefa: ela volta para
+// Trabalhando (senão ficaria escondida nas concluídas de outro dia). A
+// tarefa é concluída por fora (automática), como a de outro dia: concluir
+// por você remove os agentes dela em segundo plano.
+func TestAgenteNumaTarefaConcluidaReabreATarefa(t *testing.T) {
+	claudeFalso(t)
+	srv, servidor := servidorComAgentes(t)
+	montarTarefas(t, srv.URL)
+	concluido := "concluido"
+	if _, err := servidor.Banco.AtualizarTarefa(context.Background(), 1, dados.Mudanca{Coluna: &concluido}, dados.OrigemAutomatica); err != nil {
+		t.Fatal(err)
+	}
+	if status, agente := pedirComo(t, tokenTela, "POST", srv.URL+"/v1/tarefas/1/agentes", map[string]string{"ferramenta": "claude", "papel": "dev"}); status != http.StatusOK {
+		t.Fatalf("criar agente: %d %v", status, agente)
+	}
+	esperarAte(t, "a tarefa reaberta", func() bool {
+		t1, _, _, err := servidor.Banco.Tarefa(context.Background(), 1)
+		return err == nil && t1.Coluna == "trabalhando" && t1.ConcluidaEm == ""
+	})
+}
+
+// Parar um agente encerra o programa, mas o agente continua na tarefa
+// (parado) e "iniciar" liga de novo.
+func TestPararAgenteGuardaOAgente(t *testing.T) {
+	claudeFalso(t)
+	srv, servidor := servidorComAgentes(t)
+	montarTarefas(t, srv.URL)
+	status, criado := pedirComo(t, tokenTela, "POST", srv.URL+"/v1/tarefas/1/agentes", map[string]string{"ferramenta": "claude", "papel": "dev"})
+	if status != http.StatusOK {
+		t.Fatalf("criar agente: %d %v", status, criado)
+	}
+	id := int64(criado["id"].(float64))
+	url := srv.URL + "/v1/agentes/" + strconv.FormatInt(id, 10)
+	if status, r := pedirComo(t, tokenTela, "POST", url+"/parar", nil); status != http.StatusOK {
+		t.Fatalf("parar: %d %v", status, r)
+	}
+	esperarAte(t, "o agente parado", func() bool { return !servidor.Agentes.Ativa(id) })
+	if _, err := servidor.Banco.Agente(context.Background(), id); err != nil {
+		t.Fatalf("o agente sumiu ao parar: %v", err)
+	}
+	if status, r := pedirComo(t, tokenTela, "POST", url+"/iniciar", nil); status != http.StatusOK {
+		t.Fatalf("iniciar de novo: %d %v", status, r)
+	}
+	esperarAte(t, "o agente ligado de novo", func() bool { return servidor.Agentes.Ativa(id) })
+}
+
+// A conversa do agente vem do arquivo que o Claude Code guarda.
+func TestConversaDoAgenteLeOArquivoDaSessao(t *testing.T) {
+	claudeFalso(t)
+	config := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", config)
+	srv, servidor := servidorComAgentes(t)
+	montarTarefas(t, srv.URL)
+	status, criado := pedirComo(t, tokenTela, "POST", srv.URL+"/v1/tarefas/1/agentes", map[string]string{"ferramenta": "claude", "papel": "dev"})
+	if status != http.StatusOK {
+		t.Fatalf("criar agente: %d %v", status, criado)
+	}
+	id := int64(criado["id"].(float64))
+	url := srv.URL + "/v1/agentes/" + strconv.FormatInt(id, 10) + "/conversa"
+	if _, r := pedirComo(t, tokenTela, "GET", url, nil); r["sessao"] != false {
+		t.Fatalf("sem arquivo: %v", r)
+	}
+	agente, _ := servidor.Banco.Agente(context.Background(), id)
+	tarefa, projeto, _, _ := servidor.Banco.Tarefa(context.Background(), 1)
+	caminho := sessoes.Caminho(config, tarefa.Pasta(projeto), agente.Sessao)
+	os.MkdirAll(filepath.Dir(caminho), 0o700)
+	os.WriteFile(caminho, []byte(`{"type":"user","message":{"content":"oi"}}`+"\n"+`{"type":"assistant","message":{"content":[{"type":"text","text":"Olá!"}]}}`+"\n"), 0o600)
+	_, r := pedirComo(t, tokenTela, "GET", url, nil)
+	lista, _ := r["mensagens"].([]any)
+	if r["sessao"] != true || len(lista) != 2 || lista[1].(map[string]any)["texto"] != "Olá!" {
+		t.Fatalf("com arquivo: %v", r)
 	}
 }

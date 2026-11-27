@@ -244,6 +244,7 @@ func diaPorExtenso(t time.Time) string {
 // (tipo "sprint": de `de` a `ate`, inclusive). `eventos` é o mesmo que a
 // Daily e a Sprint recebem. Anexos e notas entram depois, por Completar.
 func Apresentacao(eventos []dados.Evento, de, ate time.Time, c Contexto, tipo string) Deck {
+	eventos, c = c.semConversas(eventos)
 	m := novoMontador(c)
 	itens := m.montar(eventos)
 	fuso := m.c.Fuso

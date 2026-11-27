@@ -739,6 +739,7 @@ fn link_na_cor(ui: &mut egui::Ui, texto: &str, cor: Color32, ativo: bool) -> Res
     let p = cores();
     let galeria = ui.painter().layout_no_wrap(texto.to_owned(), FontId::proportional(13.5), cor);
     let (rect, resposta) = ui.allocate_exact_size(vec2(galeria.size().x + 8.0, 24.0), if ativo { Sense::click() } else { Sense::hover() });
+    resposta.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, ativo, texto));
     let pos = pos2(rect.left() + 4.0, rect.center().y - galeria.size().y / 2.0);
     let base = pos.y + galeria.size().y;
     let largura = galeria.size().x;

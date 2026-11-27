@@ -69,9 +69,10 @@ func curto(titulo string) string {
 	return b.String() + "…"
 }
 
-// MontarLista junta, uma vez por tarefa e fora das concluídas, o que espera
-// você (um agente aguardando ou a tarefa na coluna "aguardando"), o que tem
-// agente trabalhando e o que tem agente parado com erro.
+// MontarLista junta, uma vez por tarefa e fora das concluídas e das conversas
+// soltas, o que espera você (um agente aguardando ou a tarefa na coluna
+// "aguardando"), o que tem agente trabalhando e o que tem agente parado com
+// erro.
 func MontarLista(q Quadro) []ItemLista {
 	agentes := map[int64][]Agente{}
 	for _, a := range q.Agentes {
@@ -79,7 +80,7 @@ func MontarLista(q Quadro) []ItemLista {
 	}
 	var itens []ItemLista
 	for _, t := range q.Tarefas {
-		if t.Coluna == "concluido" {
+		if t.Coluna == "concluido" || t.Conversa {
 			continue
 		}
 		if item, ok := itemDaTarefa(t, agentes[t.ID]); ok {

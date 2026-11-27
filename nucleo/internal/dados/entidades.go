@@ -143,15 +143,29 @@ type Tarefa struct {
 	// quadro mostrar só o concluído de hoje. Vazios fora do Concluído.
 	ConcluidaEm  string `json:"concluida_em"`
 	ConcluidaDia string `json:"concluida_dia"`
+	// Tipo é "tarefa" (no quadro) ou "conversa": uma conversa solta num
+	// projeto, sem lugar no quadro, na daily nem na sprint. Agentes,
+	// mensagens, anexos, lousa e linha do tempo são os mesmos. Uma conversa
+	// pode virar tarefa; o contrário não.
+	Tipo string `json:"tipo"`
 }
 
+// Os tipos de uma tarefa.
+const (
+	TipoTarefa   = "tarefa"
+	TipoConversa = "conversa"
+)
+
+// Conversa diz se a tarefa é uma conversa solta.
+func (t Tarefa) Conversa() bool { return t.Tipo == TipoConversa }
+
 // Colunas lidas de uma tarefa, na ordem de escanearTarefa.
-const colunasTarefa = `id, projeto_id, titulo, coluna, branch, local, copia, ordem, criado_em, atualizado_em, coluna_auto, concluida_em`
+const colunasTarefa = `id, projeto_id, titulo, coluna, branch, local, copia, ordem, criado_em, atualizado_em, coluna_auto, concluida_em, tipo`
 
 type escaneavel interface{ Scan(...any) error }
 
 func escanearTarefa(l escaneavel, t *Tarefa) error {
-	err := l.Scan(&t.ID, &t.ProjetoID, &t.Titulo, &t.Coluna, &t.Branch, &t.Local, &t.Copia, &t.Ordem, &t.CriadoEm, &t.AtualizadoEm, &t.ColunaAuto, &t.ConcluidaEm)
+	err := l.Scan(&t.ID, &t.ProjetoID, &t.Titulo, &t.Coluna, &t.Branch, &t.Local, &t.Copia, &t.Ordem, &t.CriadoEm, &t.AtualizadoEm, &t.ColunaAuto, &t.ConcluidaEm, &t.Tipo)
 	t.ConcluidaDia = diaLocal(t.ConcluidaEm)
 	return err
 }
@@ -742,8 +756,21 @@ func prefixar(apelido, colunas string) string {
 // agentes trabalham direto na pasta. A cópia isolada é criada pela API, que
 // depois grava o caminho com DefinirCopia.
 func (b *Banco) CriarTarefa(ctx context.Context, projeto int64, titulo, branch, local string) (Tarefa, error) {
+	return b.CriarTarefaDoTipo(ctx, projeto, titulo, branch, local, TipoTarefa)
+}
+
+// CriarTarefaDoTipo é CriarTarefa para uma tarefa ou uma conversa solta
+// (tipo vazio é tarefa). A conversa nasce no Backlog, sempre na pasta do
+// projeto, e num repositório sem branch dada fica na branch padrão dele.
+func (b *Banco) CriarTarefaDoTipo(ctx context.Context, projeto int64, titulo, branch, local, tipo string) (Tarefa, error) {
 	titulo, err := nomeValido("O título da tarefa", titulo, 200)
 	if err != nil {
+		return Tarefa{}, err
+	}
+	if tipo == "" {
+		tipo = TipoTarefa
+	}
+	if err := umDe("tipo da tarefa", tipo, TiposTarefa); err != nil {
 		return Tarefa{}, err
 	}
 	p, err := b.Projeto(ctx, projeto)
@@ -752,6 +779,14 @@ func (b *Banco) CriarTarefa(ctx context.Context, projeto int64, titulo, branch, 
 	}
 	if local == "" {
 		local = "pasta"
+	}
+	if tipo == TipoConversa {
+		if local != "pasta" {
+			return Tarefa{}, ErrInvalido{"uma conversa trabalha na pasta do projeto, sem cópia isolada"}
+		}
+		if p.Tipo != "pasta" && branch == "" {
+			branch = p.BranchPadrao
+		}
 	}
 	if err := umDe("local da tarefa", local, Locais); err != nil {
 		return Tarefa{}, err
@@ -764,7 +799,7 @@ func (b *Banco) CriarTarefa(ctx context.Context, projeto int64, titulo, branch, 
 		return Tarefa{}, err
 	}
 	momento := agora()
-	t := Tarefa{ProjetoID: projeto, Titulo: titulo, Coluna: "backlog", Branch: branch, Local: local, CriadoEm: momento, AtualizadoEm: momento}
+	t := Tarefa{ProjetoID: projeto, Titulo: titulo, Coluna: "backlog", Branch: branch, Local: local, CriadoEm: momento, AtualizadoEm: momento, Tipo: tipo}
 	err = b.emTransacao(ctx, func(tx *transacao) error {
 		dono, _, err := donoDoProjeto(ctx, tx, projeto)
 		if err != nil {
@@ -774,8 +809,8 @@ func (b *Banco) CriarTarefa(ctx context.Context, projeto int64, titulo, branch, 
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(ordem), 0) + 1 FROM tarefas WHERE projeto_id = ? AND coluna = 'backlog'`, projeto).Scan(&t.Ordem); err != nil {
 			return err
 		}
-		r, err := tx.ExecContext(ctx, `INSERT INTO tarefas (projeto_id, titulo, coluna, branch, local, ordem, criado_em, atualizado_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			t.ProjetoID, t.Titulo, t.Coluna, t.Branch, t.Local, t.Ordem, t.CriadoEm, t.AtualizadoEm)
+		r, err := tx.ExecContext(ctx, `INSERT INTO tarefas (projeto_id, titulo, coluna, branch, local, ordem, criado_em, atualizado_em, tipo) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			t.ProjetoID, t.Titulo, t.Coluna, t.Branch, t.Local, t.Ordem, t.CriadoEm, t.AtualizadoEm, t.Tipo)
 		if err != nil {
 			return err
 		}
@@ -788,11 +823,13 @@ func (b *Banco) CriarTarefa(ctx context.Context, projeto int64, titulo, branch, 
 	return t, err
 }
 
-// Mudanca traz só os campos que mudam; nil fica como está.
+// Mudanca traz só os campos que mudam; nil fica como está. Tipo só vai de
+// "conversa" para "tarefa" (a conversa vira tarefa, na coluna em que está).
 type Mudanca struct {
 	Titulo *string `json:"titulo"`
 	Coluna *string `json:"coluna"`
 	Branch *string `json:"branch"`
+	Tipo   *string `json:"tipo,omitempty"`
 }
 
 // AtualizarTarefa aplica a mudança. `origem` diz se veio de você (pela tela)
@@ -819,6 +856,11 @@ func (b *Banco) AtualizarTarefa(ctx context.Context, id int64, m Mudanca, origem
 	if err := umDe("origem", origem, []string{OrigemVoce, OrigemAutomatica, OrigemAgente}); err != nil {
 		return Tarefa{}, err
 	}
+	if m.Tipo != nil {
+		if err := umDe("tipo da tarefa", *m.Tipo, TiposTarefa); err != nil {
+			return Tarefa{}, err
+		}
+	}
 	var t Tarefa
 	err := b.emTransacao(ctx, func(tx *transacao) error {
 		err := escanearTarefa(tx.QueryRowContext(ctx, `SELECT `+colunasTarefa+` FROM tarefas WHERE id = ?`, id), &t)
@@ -831,6 +873,20 @@ func (b *Banco) AtualizarTarefa(ctx context.Context, id int64, m Mudanca, origem
 		perfil, nomeProjeto, err := donoDoProjeto(ctx, tx, t.ProjetoID)
 		if err != nil {
 			return err
+		}
+		// Uma conversa não anda sozinha no quadro: ela não está nele.
+		if t.Conversa() && origem == OrigemAutomatica && m.Coluna != nil {
+			m.Coluna = nil
+			if m.Titulo == nil && m.Branch == nil && m.Tipo == nil {
+				return nil
+			}
+		}
+		virou := false
+		if m.Tipo != nil && *m.Tipo != t.Tipo {
+			if *m.Tipo != TipoTarefa {
+				return ErrInvalido{"uma tarefa não volta a ser conversa"}
+			}
+			t.Tipo, virou = TipoTarefa, true
 		}
 		antes := t.Coluna
 		if m.Titulo != nil {
@@ -862,13 +918,18 @@ func (b *Banco) AtualizarTarefa(ctx context.Context, id int64, m Mudanca, origem
 			}
 		}
 		t.AtualizadoEm = agora()
-		if _, err := tx.ExecContext(ctx, `UPDATE tarefas SET titulo = ?, coluna = ?, branch = ?, ordem = ?, atualizado_em = ?, coluna_auto = ?, concluida_em = ? WHERE id = ?`,
-			t.Titulo, t.Coluna, t.Branch, t.Ordem, t.AtualizadoEm, t.ColunaAuto, t.ConcluidaEm, t.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE tarefas SET titulo = ?, coluna = ?, branch = ?, ordem = ?, atualizado_em = ?, coluna_auto = ?, concluida_em = ?, tipo = ? WHERE id = ?`,
+			t.Titulo, t.Coluna, t.Branch, t.Ordem, t.AtualizadoEm, t.ColunaAuto, t.ConcluidaEm, t.Tipo, t.ID); err != nil {
 			return err
 		}
 		// A tarefa inteira vai no evento: a linha do tempo não depende de ela
-		// ainda existir, e a tela atualiza o cartão sem pedir de novo.
-		return registrar(ctx, tx, "tarefa.atualizada", Escopo{Perfil: perfil, Projeto: t.ProjetoID, Tarefa: t.ID}, map[string]any{
+		// ainda existir, e a tela atualiza o cartão sem pedir de novo. A
+		// conversa que vira tarefa tem um evento próprio, com o mesmo conteúdo.
+		tipoEvento := "tarefa.atualizada"
+		if virou {
+			tipoEvento = "tarefa.virou_tarefa"
+		}
+		return registrar(ctx, tx, tipoEvento, Escopo{Perfil: perfil, Projeto: t.ProjetoID, Tarefa: t.ID}, map[string]any{
 			"tarefa": t, "mudanca": m, "coluna_antes": antes, "origem": origem, "projeto_nome": nomeProjeto,
 		})
 	})

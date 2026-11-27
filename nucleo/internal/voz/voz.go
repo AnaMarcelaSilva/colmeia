@@ -17,6 +17,7 @@ import (
 	"hash"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -314,11 +315,36 @@ func (g *Gerente) baixar(ctx context.Context) error {
 			g.baixados.Add(m.Tamanho)
 			continue
 		}
-		if err := g.baixarUm(ctx, m); err != nil {
+		if err := g.baixarComNovasTentativas(ctx, m); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// esperasEntreTentativas: a rede às vezes demora a responder (um timeout
+// esperando a CDN); tenta de novo antes de dizer que não deu.
+var esperasEntreTentativas = []time.Duration{3 * time.Second, 10 * time.Second}
+
+// baixarComNovasTentativas baixa o arquivo, tentando de novo numa falha
+// (menos quando foi cancelado); o progresso volta ao que era a cada tentativa.
+func (g *Gerente) baixarComNovasTentativas(ctx context.Context, m Modelo) error {
+	antes := g.baixados.Load()
+	err := g.baixarUm(ctx, m)
+	for _, espera := range esperasEntreTentativas {
+		if err == nil || errors.Is(err, ErrCancelado) {
+			return err
+		}
+		g.baixados.Store(antes)
+		g.avisar()
+		select {
+		case <-ctx.Done():
+			return ErrCancelado
+		case <-time.After(espera):
+		}
+		err = g.baixarUm(ctx, m)
+	}
+	return err
 }
 
 // baixarUm grava num temporário 0600, confere e só então dá o nome final;
@@ -392,7 +418,7 @@ func (g *Gerente) copiar(ctx context.Context, m Modelo, destino io.Writer) error
 		if ctx.Err() != nil {
 			return ErrCancelado
 		}
-		return fmt.Errorf("Não consegui baixar o modelo de voz. Confira a internet e tente de novo. (%v)", err)
+		return fmt.Errorf("Não consegui baixar o modelo de voz. Confira a internet e tente de novo. (%v)", semEndereco(err))
 	}
 	defer resposta.Body.Close()
 	if resposta.StatusCode != http.StatusOK {
@@ -417,6 +443,16 @@ func (g *Gerente) copiar(ctx context.Context, m Modelo, destino io.Writer) error
 		return errors.New("O arquivo baixado não confere com o esperado (SHA-256); apaguei.")
 	}
 	return nil
+}
+
+// semEndereco tira o endereço do erro de rede: o da CDN é enorme (assinado)
+// e não ajuda quem lê; fica só o motivo.
+func semEndereco(err error) error {
+	var u *url.Error
+	if errors.As(err, &u) {
+		return u.Err
+	}
+	return err
 }
 
 func confere(h hash.Hash, esperado string) bool { return hex.EncodeToString(h.Sum(nil)) == esperado }

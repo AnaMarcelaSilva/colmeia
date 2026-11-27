@@ -39,6 +39,9 @@ const (
 	MaxTexto   = 500
 	MaxLegenda = 120
 	MaxImagens = 2
+	// Quantas imagens da tarefa um cartão de texto pode ter ligadas a ele
+	// (as que a tela põe em foco quando a pessoa fala do cartão).
+	MaxImagensDoCartao = 6
 	// Do "o que aconteceu", só o começo vai no pedido.
 	maxFeito      = 10
 	maxTextoFeito = 200
@@ -53,12 +56,67 @@ const (
 var Prazo = 2 * time.Minute
 
 // Cartao é um cartão da coluna da tarefa: uma nota (título e texto) ou uma
-// imagem com legenda.
+// imagem com legenda. A nota pode ter imagens da tarefa ligadas a ela: as
+// que mostram o que ela diz, e que a tela põe em foco quando a pessoa
+// clica no cartão.
 type Cartao struct {
-	Titulo  string `json:"titulo"`
-	Texto   string `json:"texto,omitempty"`
-	Imagem  int64  `json:"imagem,omitempty"`
-	Legenda string `json:"legenda,omitempty"`
+	Titulo  string  `json:"titulo"`
+	Texto   string  `json:"texto,omitempty"`
+	Imagem  int64   `json:"imagem,omitempty"`
+	Legenda string  `json:"legenda,omitempty"`
+	Imagens []int64 `json:"imagens,omitempty"`
+}
+
+// ConferirImagens confere as imagens ligadas a um cartão: só num cartão de
+// texto, sem repetir, até MaxImagensDoCartao, e cada uma aceita por `vale`
+// (é da tarefa). Devolve a lista limpa ou o motivo da recusa.
+func ConferirImagens(c Cartao, vale func(int64) bool) ([]int64, string) {
+	if len(c.Imagens) == 0 {
+		return nil, ""
+	}
+	if c.Imagem != 0 {
+		return nil, "um cartão de imagem não leva imagens ligadas"
+	}
+	vistas := map[int64]bool{}
+	lista := []int64{}
+	for _, id := range c.Imagens {
+		if vistas[id] {
+			continue
+		}
+		if !vale(id) {
+			return nil, "um cartão liga uma imagem que não é da tarefa"
+		}
+		vistas[id] = true
+		lista = append(lista, id)
+	}
+	if len(lista) > MaxImagensDoCartao {
+		return nil, fmt.Sprintf("um cartão liga mais de %d imagens", MaxImagensDoCartao)
+	}
+	return lista, ""
+}
+
+// HerdarImagens passa para a montagem nova as imagens ligadas aos cartões
+// da antiga que têm o mesmo título, quando o cartão novo não liga nenhuma:
+// refazer a montagem (uma nota mudou, o montador rodou) não perde o que
+// você ligou na tela. Só passam as imagens que `vale` ainda aceita.
+func HerdarImagens(nova *Montagem, antiga Montagem, vale func(int64) bool) {
+	ligadas := map[string][]int64{}
+	for _, c := range antiga.Cartoes {
+		if c.Imagem == 0 && len(c.Imagens) > 0 {
+			ligadas[strings.ToLower(strings.TrimSpace(c.Titulo))] = c.Imagens
+		}
+	}
+	for i := range nova.Cartoes {
+		c := &nova.Cartoes[i]
+		if c.Imagem != 0 || len(c.Imagens) > 0 {
+			continue
+		}
+		for _, id := range ligadas[strings.ToLower(strings.TrimSpace(c.Titulo))] {
+			if vale(id) {
+				c.Imagens = append(c.Imagens, id)
+			}
+		}
+	}
 }
 
 // Montagem é o que a reunião mostra de uma tarefa.
@@ -137,9 +195,10 @@ func Instrucoes(e Entrada) ([]byte, error) {
 	fmt.Fprintf(&b, "- topico: o nome da coisa, de duas a quatro palavras, até %d caracteres (regra 7).\n", MaxTopico)
 	fmt.Fprintf(&b, "- frase: uma frase para quem não é técnico dizendo o que passou a valer para quem usa, até %d caracteres (regra 7). Em andamento, o que já vale e o que está sendo feito.\n", MaxFrase)
 	fmt.Fprintf(&b, "- cartoes: de 1 a %d, na ordem da fala. O primeiro é o resumo (o que mudou e, se foi um erro, sintoma e causa). Depois um cartão por mudança (regra 1) ou um cartão só com o fluxo numerado (regra 3). Um cartão de imagem é {\"titulo\": ..., \"imagem\": id, \"legenda\": ...}, com o id de uma das imagens dos dados, no máximo %d, só as que a regra 8 aceita. O último é o estado (regra 5), com título \"Falta\" quando falta algo.\n", MaxCartoes, MaxImagens)
+	fmt.Fprintf(&b, "- Um cartão de texto pode levar \"imagens\": a lista dos ids das imagens dos dados que mostram o que ele diz (pelo nome e pela legenda delas), no máximo %d. Na reunião, clicar no cartão põe essas imagens em foco. Ligue só a imagem que mostra aquele cartão; na dúvida, não ligue. A mesma imagem pode estar em um cartão só.\n", MaxImagensDoCartao)
 	fmt.Fprintf(&b, "Título de cartão até %d caracteres, texto até %d, legenda até %d. Markdown simples no texto (negrito e listas), sem títulos.\n\n", MaxTitulo, MaxTexto, MaxLegenda)
 	b.WriteString("Responda SOMENTE com um JSON, sem texto antes ou depois e sem bloco de código, neste formato:\n")
-	b.WriteString(`{"topico":"...","frase":"...","cartoes":[{"titulo":"...","texto":"..."},{"titulo":"...","imagem":12,"legenda":"..."}]}`)
+	b.WriteString(`{"topico":"...","frase":"...","cartoes":[{"titulo":"...","texto":"..."},{"titulo":"...","texto":"...","imagens":[14,15]},{"titulo":"...","imagem":12,"legenda":"..."}]}`)
 	b.WriteString("\n\n<tarefa>\n")
 	b.Write(dadosJSON)
 	b.WriteString("\n</tarefa>\n")
@@ -226,6 +285,11 @@ func Validar(texto string, e Entrada) (Montagem, error) {
 		case c.Imagem != 0 && c.Texto != "":
 			return ruim("um cartão de imagem não leva texto")
 		}
+		lista, motivo := ConferirImagens(c, func(id int64) bool { return imagens[id] })
+		if motivo != "" {
+			return ruim(motivo)
+		}
+		c.Imagens = lista
 		if c.Imagem != 0 {
 			if usadas++; usadas > MaxImagens {
 				return ruim(fmt.Sprintf("tem mais de %d imagens", MaxImagens))

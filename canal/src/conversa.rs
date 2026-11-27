@@ -114,7 +114,10 @@ fn opcao(linha: &str) -> Option<(u8, String)> {
 
 /// As opções fixas do Claude Code em português; as outras ficam como vieram.
 fn traduzir_opcao(texto: &str) -> String {
+    // "Yes, and switch to auto mode · auto mode handles…": a explicação depois do ponto fica de fora.
+    let texto = texto.split(" · ").next().unwrap_or(texto);
     match texto.trim_end_matches('.') {
+        "Yes, and switch to auto mode" => "Sim, e passar para o modo automático",
         "Yes" => "Sim",
         "No" => "Não",
         "Yes, and don't ask again this session" | "Yes, and don't ask again" => "Sim, sempre nesta sessão",
@@ -154,8 +157,12 @@ fn acoes(texto: &str) -> Option<Vec<Ferramenta>> {
             "listed" | "listing" => "Listou",
             "fetched" | "fetching" => "Abriu",
             "deleted" | "deleting" | "removed" => "Apagou",
+            "pushed" | "pushing" => "Enviou",
+            "committed" | "committing" => "Commitou",
+            "pulled" | "pulling" => "Trouxe",
             _ => return None,
         };
+        let resto = resto.strip_prefix("to ").map_or_else(|| resto.to_string(), |r| format!("para {r}"));
         let resto = resto
             .replace(" shell commands", " comandos")
             .replace(" shell command", " comando")
@@ -181,9 +188,16 @@ const ESPERA: [char; 5] = ['✻', '✽', '✶', '✢', '·'];
 /// estado e os rodapés de menu.
 const LOGO: &str = "▐▛▜▝▘▖▗█▀▄▌▍▎▏ ";
 
+/// Os traços que o Claude Code usa como régua (inteiros e tracejados); a
+/// fonte da tela não tem alguns deles, que apareceriam como quadradinhos.
+const REGUAS: &str = "─━═│┃╌╍┄┅┈┉╴╶╸╺";
+
 fn descartar(t: &str) -> bool {
-    t.chars().all(|c| "─━═│┃".contains(c) || LOGO.contains(c))
+    t.chars().all(|c| REGUAS.contains(c) || LOGO.contains(c))
         || t.starts_with("⏵⏵")
+        || t.starts_with("Tip:")
+        || t.contains("Restart to update")
+        || t.contains("Update installed")
         || t.contains("Enter to select")
         || t.contains("Esc to cancel")
         || t.contains("shift+tab to cycle")
@@ -329,15 +343,75 @@ fn sem_sobreposicao(linha: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(format!("{} {}", linha[..i].trim_end(), depois[fim..].trim_start()))
 }
 
+/// Uma régua inteira ("────"), a que abre a caixa de aprovação sem bordas.
+fn regua(t: &str) -> bool {
+    t.chars().count() >= 10 && t.chars().all(|c| "─━".contains(c))
+}
+
+/// Uma régua tracejada ("╌╌╌╌"), a que cerca o comando na caixa de aprovação.
+fn regua_tracejada(t: &str) -> bool {
+    t.chars().count() >= 10 && t.chars().all(|c| "╌╍┄┅┈┉".contains(c))
+}
+
+/// A caixa de aprovação do Claude Code atual, que não tem moldura: depois da
+/// régua vêm o título ("Bash command"), a descrição, o comando entre réguas
+/// tracejadas, os avisos, a pergunta e as opções, até "Esc to cancel".
+/// Devolve a pergunta e quantas linhas ela ocupou, ou None se o que vem
+/// depois da régua não é uma caixa dessas (a caixa de digitar, por exemplo).
+fn caixa_sem_bordas(linhas: &[std::borrow::Cow<'_, str>]) -> Option<(Pergunta, usize)> {
+    // Ela termina antes da próxima régua inteira e tem uma opção "1.".
+    let fim = linhas.iter().position(|l| regua(l.trim())).unwrap_or(linhas.len());
+    let corpo = &linhas[..fim];
+    if !corpo.iter().any(|l| opcao(l.trim()).is_some_and(|(n, _)| n == 1)) {
+        return None;
+    }
+    let mut p = Pergunta::default();
+    let mut no_comando = false;
+    let mut usadas = 0;
+    for (i, l) in corpo.iter().enumerate() {
+        usadas = i + 1;
+        let t = l.trim();
+        if t.contains("Esc to cancel") {
+            break;
+        }
+        if regua_tracejada(t) {
+            no_comando = !no_comando;
+            continue;
+        }
+        if t.is_empty() || t.starts_with("Tip:") || t.starts_with("/permissions") {
+            continue;
+        }
+        if no_comando {
+            p.comando.push(t.to_string());
+        } else if let Some(o) = opcao(t) {
+            p.opcoes.push(o);
+        } else if p.titulo.is_empty() {
+            p.titulo = t.to_string();
+        } else if p.opcoes.is_empty() {
+            p.texto.push(t.to_string());
+        }
+    }
+    (!p.titulo.is_empty()).then_some((p, usadas))
+}
+
 pub fn interpretar(linhas: &[String]) -> Vec<Bloco> {
     let mut blocos: Vec<Bloco> = Vec::new();
     let mut na_caixa = false;
     // Houve uma linha em branco desde o último bloco: o parágrafo seguinte
     // fica separado dentro da frase.
     let mut pulou = false;
-    for linha in sem_a_caixa(linhas) {
-        let limpa = sem_sobreposicao(linha);
+    let limpas: Vec<std::borrow::Cow<'_, str>> = sem_a_caixa(linhas).iter().map(|l| sem_sobreposicao(l)).collect();
+    // O comando de uma ferramenta em andamento ("⎿ $ git push …") quebrou
+    // em mais de uma linha: as de baixo continuam o argumento.
+    let mut comando_aberto = false;
+    let mut pular = 0;
+    for (indice, limpa) in limpas.iter().enumerate() {
+        if pular > 0 {
+            pular -= 1;
+            continue;
+        }
         let l = limpa.trim_end();
+        let continua_comando = std::mem::take(&mut comando_aberto);
         // O logo do Claude Code fica à esquerda das primeiras linhas.
         let t = l.trim_start().trim_start_matches(|c: char| LOGO.contains(c));
         // A caixa da pergunta, com as bordas.
@@ -372,7 +446,41 @@ pub fn interpretar(linhas: &[String]) -> Vec<Bloco> {
             pulou = true;
             continue;
         }
+        // A régua que abre a caixa de aprovação sem bordas.
+        if regua(t)
+            && let Some((p, usadas)) = caixa_sem_bordas(&limpas[indice + 1..])
+        {
+            blocos.push(Bloco::Pergunta(p));
+            pular = usadas;
+            pulou = false;
+            continue;
+        }
         if descartar(t) {
+            continue;
+        }
+        // A ferramenta em andamento: a descrição e, embaixo, "⎿ $ comando".
+        if let Some(seguinte) = limpas.get(indice + 1)
+            && let Some(cmd) = seguinte.trim().strip_prefix(RESULTADOS).map(str::trim).and_then(|r| r.strip_prefix("$ "))
+            && l.starts_with(' ')
+        {
+            let f = Ferramenta { nome: "Bash".into(), argumento: cmd.trim().to_string(), resultado: Vec::new() };
+            match blocos.last_mut() {
+                Some(Bloco::Ferramentas(v)) => v.push(f),
+                _ => blocos.push(Bloco::Ferramentas(vec![f])),
+            }
+            pular = 1;
+            pulou = false;
+            comando_aberto = true;
+            continue;
+        }
+        if continua_comando
+            && l.starts_with("     ")
+            && let Some(Bloco::Ferramentas(v)) = blocos.last_mut()
+            && let Some(f) = v.last_mut()
+        {
+            f.argumento.push(' ');
+            f.argumento.push_str(t);
+            comando_aberto = true;
             continue;
         }
         let apos_vazia = std::mem::take(&mut pulou);
@@ -434,6 +542,9 @@ pub fn interpretar(linhas: &[String]) -> Vec<Bloco> {
             continue;
         }
         if let Some(resto) = t.strip_prefix(RESULTADOS) {
+            if resto.trim().starts_with("Tip:") {
+                continue;
+            }
             if let Some(Bloco::Ferramentas(v)) = blocos.last_mut()
                 && let Some(f) = v.last_mut()
                 && f.resultado.len() < MAX_RESULTADO
@@ -443,9 +554,13 @@ pub fn interpretar(linhas: &[String]) -> Vec<Bloco> {
             continue;
         }
         if let Some(resto) = t.strip_prefix(ESPERA)
-            && resto.starts_with(' ')
+            && resto.starts_with([' ', '\u{a0}'])
         {
-            blocos.push(Bloco::Nota(resto.trim().to_string()));
+            // "· summary": a marca de resumo recolhido, que não diz nada aqui.
+            let resto = resto.trim_matches([' ', '\u{a0}']);
+            if resto != "summary" {
+                blocos.push(Bloco::Nota(resto.to_string()));
+            }
             continue;
         }
         let recuada = l.starts_with(' ');
@@ -512,6 +627,79 @@ pub fn opcoes(blocos: &[Bloco]) -> Vec<(u8, String)> {
         Some(Bloco::Pergunta(p)) => p.opcoes.clone(),
         _ => Vec::new(),
     }
+}
+
+/// Uma mensagem da conversa guardada pelo Claude Code (o núcleo lê do
+/// arquivo da sessão): "voce", "agente" ou "ferramenta".
+pub struct MensagemSessao<'a> {
+    pub tipo: &'a str,
+    pub texto: &'a str,
+    pub nome: &'a str,
+    pub argumento: &'a str,
+}
+
+/// As mensagens da sessão em blocos: as suas, as frases do agente (o
+/// Markdown dele no formato da frase) e as ferramentas seguidas num grupo.
+pub fn blocos_da_sessao<'a>(mensagens: impl IntoIterator<Item = MensagemSessao<'a>>) -> Vec<Bloco> {
+    let mut blocos: Vec<Bloco> = Vec::new();
+    for m in mensagens {
+        match m.tipo {
+            "voce" => blocos.push(Bloco::Seu(m.texto.trim().to_string())),
+            "agente" => {
+                let f = frase_do_markdown(m.texto);
+                if !f.is_empty() {
+                    blocos.push(Bloco::Frase(f));
+                }
+            }
+            "ferramenta" => {
+                let f = Ferramenta { nome: m.nome.to_string(), argumento: m.argumento.to_string(), resultado: Vec::new() };
+                match blocos.last_mut() {
+                    Some(Bloco::Ferramentas(lista)) => lista.push(f),
+                    _ => blocos.push(Bloco::Ferramentas(vec![f])),
+                }
+            }
+            _ => {}
+        }
+    }
+    blocos
+}
+
+/// O Markdown do agente no formato da frase: as tabelas em "│a│b│" (a
+/// divisão do cabeçalho em "├"), os títulos ("## Título") em negrito e as
+/// linhas de um bloco de código como `código`.
+pub fn frase_do_markdown(texto: &str) -> String {
+    let mut saida: Vec<String> = Vec::new();
+    let mut no_codigo = false;
+    for linha in texto.trim().lines() {
+        let t = linha.trim_end();
+        if t.trim_start().starts_with("```") {
+            no_codigo = !no_codigo;
+            continue;
+        }
+        if no_codigo {
+            let c = t.trim();
+            saida.push(if c.is_empty() || c.contains('`') { c.to_string() } else { format!("`{c}`") });
+            continue;
+        }
+        let aparado = t.trim_start();
+        if aparado.starts_with('|')
+            && let Some(l) = linha_de_tabela(aparado)
+        {
+            if !l.is_empty() {
+                saida.push(l);
+            }
+            continue;
+        }
+        let hashes = aparado.chars().take_while(|c| *c == '#').count();
+        if (1..=6).contains(&hashes) && aparado[hashes..].starts_with(' ') {
+            let titulo = aparado[hashes..].trim().trim_matches('*');
+            saida.push(format!("**{titulo}**"));
+            continue;
+        }
+        // O recuo de um item dentro de outro fica (a frase mostra o marcador).
+        saida.push(t.to_string());
+    }
+    saida.join("\n").trim_matches('\n').to_string()
 }
 
 #[cfg(test)]
@@ -650,5 +838,53 @@ mod testes {
     fn caixa_de_digitar_com_texto_fica_de_fora() {
         let b = interpretar(&linhas("● Pronto.\n────\n❯\u{a0}oi, tudo bem\n────\n  Colmeia"));
         assert_eq!(b, vec![Bloco::Frase("Pronto.".into())]);
+    }
+
+    /// A caixa de aprovação do Claude Code atual, sem moldura: a régua, o
+    /// título, a descrição, o comando entre réguas tracejadas, os avisos e as
+    /// opções. Antes dela, a ferramenta em andamento ("⎿ $ comando").
+    #[test]
+    fn aprovacao_sem_moldura() {
+        let tracejada = "╌".repeat(40);
+        let regua = "─".repeat(40);
+        let texto = format!(
+            "❯ 1 ok, para os pushes\n\n  Force-push the squashed branch with lease\n  ⎿  $ cd ~/projetos/api && timeout 120 git push --force-with-lease=x:bf8f origin\n       autenticacao 2>&1 | tail -4; echo saida=$?\n\n{regua}\n Bash command\n Tip: auto mode handles these prompts for you\n Force-push the squashed branch with lease\n{tracejada}\n cd ~/projetos/api && timeout 120 git push\n --force-with-lease=x:bf8f origin\n{tracejada}\n A variable in this command can't be checked before it runs\n /permissions to let auto mode decide\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and switch to auto mode · auto mode handles these prompts for you\n   3. No\n\n Esc to cancel · Tab to amend\n  ⎿ \u{a0}Tip: Use /btw to ask a side question\n                     ✔ Update installed · Restart to update\n  ·\u{a0}summary"
+        );
+        let b = interpretar(&linhas(&texto));
+        assert_eq!(b[0], Bloco::Seu("1 ok, para os pushes".into()));
+        let Bloco::Ferramentas(f) = &b[1] else { panic!("{:?}", b[1]) };
+        assert_eq!(f[0].nome, "Bash");
+        assert_eq!(f[0].argumento, "cd ~/projetos/api && timeout 120 git push --force-with-lease=x:bf8f origin autenticacao 2>&1 | tail -4; echo saida=$?");
+        let Bloco::Pergunta(p) = &b[2] else { panic!("{:?}", b[2]) };
+        assert!(p.aprovacao());
+        assert_eq!(p.titulo, "Bash command");
+        assert_eq!(p.comando, vec!["cd ~/projetos/api && timeout 120 git push", "--force-with-lease=x:bf8f origin"]);
+        assert_eq!(
+            p.texto,
+            vec!["Force-push the squashed branch with lease", "A variable in this command can't be checked before it runs", "Do you want to proceed?"]
+        );
+        assert_eq!(p.opcoes.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>(), vec!["Sim", "Sim, e passar para o modo automático", "Não"]);
+        assert_eq!(b.len(), 3, "{b:?}");
+        let b = interpretar(&linhas("● Feito.\n\n  Pushed to gestao-web, ran 1 shell command"));
+        let Bloco::Ferramentas(f) = &b[1] else { panic!("{:?}", b[1]) };
+        assert_eq!(f.iter().map(Ferramenta::resumo).collect::<Vec<_>>(), vec!["Enviou para gestao-web", "Rodou 1 comando"]);
+    }
+
+    #[test]
+    fn mensagens_da_sessao_em_blocos() {
+        let m = |tipo, texto, nome, argumento| MensagemSessao { tipo, texto, nome, argumento };
+        let blocos = blocos_da_sessao([
+            m("voce", "oi", "", ""),
+            m("agente", "## Plano\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\nnpm test\n```", "", ""),
+            m("ferramenta", "", "Read", "x.rs"),
+            m("ferramenta", "", "Bash", "ls"),
+            m("agente", "Pronto.", "", ""),
+        ]);
+        assert_eq!(blocos.len(), 4);
+        assert_eq!(blocos[0], Bloco::Seu("oi".into()));
+        assert_eq!(blocos[1], Bloco::Frase("**Plano**\n\n│a│b│\n├\n│1│2│\n\n`npm test`".into()));
+        let Bloco::Ferramentas(f) = &blocos[2] else { panic!("{:?}", blocos[2]) };
+        assert_eq!(f.len(), 2);
+        assert_eq!(f[1].resumo(), "Rodou ls");
     }
 }

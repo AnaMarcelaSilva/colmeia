@@ -42,12 +42,15 @@ impl SeletorPasta {
 pub enum Dialogo {
     NovoProjeto(NovoProjeto),
     NovaTarefa(NovaTarefa),
+    NovaConversa(NovaConversa),
     NovoAgente(NovoAgente),
-    /// `copia`: a tarefa tem cópia isolada, que sai junto.
+    /// `copia`: a tarefa tem cópia isolada, que sai junto. `conversa`: é
+    /// uma conversa solta (o texto fala em conversa, não em quadro).
     RemoverTarefa {
         id: i64,
         titulo: String,
         copia: bool,
+        conversa: bool,
         erro: Option<String>,
     },
     RemoverProjeto {
@@ -112,6 +115,11 @@ pub enum Resultado {
     /// Algo mudou no núcleo: a tela recarrega projetos e tarefas.
     Mudou,
     ProjetoCriado(i64),
+    /// A conversa solta foi criada no projeto: a tela abre o agente nela.
+    ConversaCriada {
+        tarefa: i64,
+        pasta: String,
+    },
     /// O agente foi criado e o terminal dele já está rodando no núcleo.
     AgenteCriado(Box<api::Agente>),
     /// Pode capturar (e, se pediu, não mostrar o aviso de novo).
@@ -234,6 +242,71 @@ impl NovaTarefa {
     }
 }
 
+/// Uma conversa solta: um agente num projeto, sem tarefa no quadro.
+/// Escolhe-se o projeto (a pasta onde o agente trabalha) e, se quiser, um
+/// assunto; sem assunto, o título é o dia e a hora.
+pub struct NovaConversa {
+    projeto: Projeto,
+    projetos: Vec<Projeto>,
+    assunto: String,
+    erro: Option<String>,
+    focar: bool,
+}
+
+impl NovaConversa {
+    pub fn new(projeto: Projeto, projetos: Vec<Projeto>) -> Self {
+        NovaConversa { projeto, projetos, assunto: String::new(), erro: None, focar: true }
+    }
+}
+
+fn nova_conversa(ui: &mut egui::Ui, d: &mut NovaConversa) -> Resultado {
+    tema::cabecalho(ui, "Nova conversa", "Uma conversa com o agente, sem tarefa no quadro. Se render trabalho, ela vira tarefa depois.");
+    ui.add_space(16.0);
+    if !d.projetos.is_empty() {
+        rotulo(ui, "Onde o agente trabalha");
+        let resposta = tema::chip(ui, "Projeto", &d.projeto.nome, false);
+        let mut escolhido = None;
+        egui::Popup::menu(&resposta).show(|ui| {
+            ui.set_min_width(240.0);
+            for p in &d.projetos {
+                if tema::opcao_menu(ui, &p.nome, p.id == d.projeto.id) {
+                    escolhido = Some(p.clone());
+                    ui.close();
+                }
+            }
+        });
+        if let Some(p) = escolhido {
+            d.projeto = p;
+        }
+        ui.add_space(12.0);
+    }
+    let resposta = tema::campo(ui, "Assunto (opcional)", &mut d.assunto, "Ex.: Como escrever a carta para o cliente");
+    if std::mem::take(&mut d.focar) {
+        resposta.request_focus();
+    }
+    ui.add_space(6.0);
+    dica(ui, &format!("O agente abre em {}, na branch que estiver nela, sem cópia isolada.", d.projeto.caminho));
+    mostrar_erro(ui, &d.erro);
+    let (cancelar, criar) = rodape(ui, "Começar a conversa", true);
+    if cancelar {
+        return Resultado::Fechar;
+    }
+    if !criar {
+        return Resultado::Continua;
+    }
+    // Sem assunto, o título é só "Conversa": a lista mostra a hora ao lado,
+    // e o título se muda depois como o de qualquer tarefa.
+    let titulo = if d.assunto.trim().is_empty() { "Conversa".to_string() } else { d.assunto.trim().to_string() };
+    let pedido = api::NovaTarefa { titulo: &titulo, branch: "", copia: false, nova: false, base: "", tipo: "conversa" };
+    match api::criar_tarefa(d.projeto.id, &pedido) {
+        Ok(t) => Resultado::ConversaCriada { tarefa: t.id, pasta: d.projeto.caminho.clone() },
+        Err(e) => {
+            d.erro = Some(e);
+            Resultado::Continua
+        }
+    }
+}
+
 /// Ferramenta que pode virar agente: id na API e nome para mostrar.
 pub struct Opcao {
     pub id: String,
@@ -274,8 +347,13 @@ impl Dialogo {
                 match self {
                     Dialogo::NovoProjeto(d) => novo_projeto(ui, d, perfil),
                     Dialogo::NovaTarefa(d) => nova_tarefa(ui, d),
+                    Dialogo::NovaConversa(d) => nova_conversa(ui, d),
                     Dialogo::NovoAgente(d) => novo_agente(ui, d),
-                    Dialogo::RemoverTarefa { id, titulo, copia, erro } => {
+                    Dialogo::RemoverTarefa { id, titulo, conversa: true, erro, .. } => {
+                        let texto = format!("\"{titulo}\" sai da lista de conversas e o agente dela é encerrado. Nenhum arquivo é alterado.");
+                        confirmar(ui, "Apagar conversa", &texto, erro, || api::remover_tarefa(*id))
+                    }
+                    Dialogo::RemoverTarefa { id, titulo, copia, erro, .. } => {
                         let texto = if *copia {
                             format!("\"{titulo}\" sai do quadro, os agentes dela são encerrados e a cópia isolada é apagada. A branch continua no repositório.")
                         } else {
@@ -1268,7 +1346,7 @@ fn nova_tarefa(ui: &mut egui::Ui, d: &mut NovaTarefa) -> Resultado {
     } else {
         &d.branch
     };
-    let pedido = api::NovaTarefa { titulo: d.titulo.trim(), branch, copia: d.copia, nova: d.nova, base: &d.base };
+    let pedido = api::NovaTarefa { titulo: d.titulo.trim(), branch, copia: d.copia, nova: d.nova, base: &d.base, tipo: "tarefa" };
     match api::criar_tarefa(d.projeto.id, &pedido) {
         Ok(t) => {
             // Se não der para mover, ela fica no Backlog, à vista: criar de

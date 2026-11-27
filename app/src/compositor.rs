@@ -25,6 +25,9 @@ use crate::teclas;
 use crate::tema::{self, cores};
 use crate::voz;
 
+/// Os arquivos de imagem escolhidos para a tarefa.
+type Escolhidos = (i64, Vec<std::path::PathBuf>);
+
 /// Mensagens guardadas por agente (o núcleo guarda o mesmo tanto).
 const MAX_HISTORICO: usize = 200;
 
@@ -147,10 +150,14 @@ pub struct Compositor {
     /// A caixa tinha o teclado no quadro anterior (o egui solta o foco no
     /// Esc antes de a caixa ver a tecla).
     tinha_foco: bool,
+    /// Linhas que o texto ocupou no último quadro, com as quebras automáticas.
+    linhas_vistas: usize,
     /// Composição de acento (IME) em andamento: o Enter dela não envia.
     composicao: teclas::Composicao,
     /// O microfone foi clicado neste quadro (quem tem o ditado abre ou fecha).
     pub clicou_microfone: bool,
+    /// Os arquivos escolhidos no seletor (que roda fora da tela), com a tarefa.
+    escolhidos: (Sender<Escolhidos>, Receiver<Escolhidos>),
 }
 
 impl Default for Compositor {
@@ -167,14 +174,20 @@ impl Default for Compositor {
             respostas: mpsc::channel(),
             aviso_historico: None,
             tinha_foco: false,
+            linhas_vistas: 1,
             composicao: teclas::Composicao::default(),
             clicou_microfone: false,
+            escolhidos: mpsc::channel(),
         }
     }
 }
 
 /// Altura da linha de dica embaixo da caixa.
 pub const ALTURA_DICA: f32 = 24.0;
+/// O campo de texto vazio, com a folga de cima.
+const ALTURA_CAMPO: f32 = 52.0;
+/// A barra de baixo da caixa: anexar, para quem vai, o microfone e o enviar.
+const ALTURA_BARRA: f32 = 44.0;
 const ID: &str = "compositor";
 
 /// O que enviar e para quem.
@@ -187,9 +200,12 @@ impl Compositor {
     /// Altura que a caixa precisa: cresce com o texto até 5 linhas, mais a
     /// fileira de imagens e a linha de dica.
     pub fn altura(&self) -> f32 {
-        let linhas = self.rascunho.split('\n').count().clamp(1, 5) as f32;
+        // As linhas quebradas pela largura contam (o último quadro mediu);
+        // passando de 5, o campo rola por dentro.
+        let linhas = self.rascunho.split('\n').count().max(self.linhas_vistas).clamp(1, 5) as f32;
         let imagens = if self.anexos.is_empty() { 0.0 } else { LADO_MINIATURA + 10.0 };
-        54.0 + 19.0 * (linhas - 1.0) + imagens + ALTURA_DICA
+        // O campo em cima (uma linha a mais de folga) e a barra de baixo.
+        ALTURA_CAMPO + 20.0 * (linhas - 1.0) + ALTURA_BARRA + imagens + ALTURA_DICA
     }
 
     /// O teclado está na caixa de mensagem.
@@ -383,6 +399,12 @@ impl Compositor {
         if com_foco && soltou_ctrl_v && agora - self.colou_texto_em > 0.5 {
             self.colar_imagem(ui.ctx(), tarefa);
         }
+        while let Ok((de, caminhos)) = self.escolhidos.1.try_recv() {
+            for c in caminhos {
+                self.anexar_arquivo(ui.ctx(), de, &c);
+            }
+            self.focar = true;
+        }
 
         let caixa = egui::Rect::from_min_size(area.min, vec2(area.width(), area.height() - ALTURA_DICA));
         // Navegando no histórico, a borda é a do foco, mais leve: o texto é um item antigo.
@@ -391,54 +413,77 @@ impl Compositor {
             (None, true) => egui::Stroke::new(1.5, p.destaque),
             (None, false) => egui::Stroke::new(1.0, p.borda),
         };
-        ui.painter().rect(caixa, CornerRadius::same(18), p.superficie_alta, contorno, egui::StrokeKind::Inside);
+        ui.painter().rect(caixa, CornerRadius::same(20), p.superficie_alta, contorno, egui::StrokeKind::Inside);
 
-        let mut interno = caixa.shrink2(vec2(10.0, 10.0));
+        let mut interno = caixa.shrink2(vec2(12.0, 10.0));
         if !self.anexos.is_empty() {
-            let fileira = egui::Rect::from_min_size(interno.min + vec2(4.0, 0.0), vec2(interno.width(), LADO_MINIATURA));
+            let fileira = egui::Rect::from_min_size(interno.min + vec2(4.0, 2.0), vec2(interno.width(), LADO_MINIATURA));
             self.miniaturas(ui, fileira);
             interno.min.y += LADO_MINIATURA + 10.0;
         }
+        let barra = egui::Rect::from_min_max(egui::pos2(interno.left(), interno.bottom() - ALTURA_BARRA + 8.0), interno.max);
+        let area_campo = egui::Rect::from_min_max(interno.min, egui::pos2(interno.right(), barra.top()));
 
-        let mut filho = ui.new_child(egui::UiBuilder::new().max_rect(interno).layout(egui::Layout::left_to_right(egui::Align::Min)));
         let em_foco = agentes.iter().find(|a| a.id == foco).map_or_else(String::new, |a| format!("{} · {}", a.nome(), a.papel));
-        // Para quem vai: o agente em foco ou todos os da tarefa.
-        if agentes.len() > 1
-            && let Some(i) = tema::segmentado(&mut filho, &["Um agente", "Todos"], usize::from(self.para_todos))
-        {
-            self.para_todos = i == 1;
-        }
-        filho.add_space(6.0);
         // Só um agente rodando recebe mensagem: o texto de um parado se perderia.
         let destinos: Vec<i64> = agentes.iter().filter(|a| a.ativo && (self.para_todos || a.id == foco)).map(|a| a.id).collect();
         let tem_conteudo = !self.rascunho.trim().is_empty() || !self.anexos.is_empty();
         let pode_enviar = tem_conteudo && !destinos.is_empty();
-        filho.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-            if tema::botao_principal(ui, "Enviar", pode_enviar).clicked() {
+
+        // Em cima, o campo na largura toda.
+        let mut acima = ui.new_child(egui::UiBuilder::new().max_rect(area_campo).layout(egui::Layout::top_down(egui::Align::Min)));
+        let dica = if self.para_todos { "Mensagem para todos os agentes da tarefa".to_string() } else { format!("Mensagem para {em_foco}") };
+        let campo = egui::TextEdit::multiline(&mut self.rascunho)
+            .id(id)
+            .return_key(teclas::quebra_de_linha())
+            // A margem vai na moldura: com uma moldura dada, o TextEdit ignora `.margin()`.
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(6, 6)))
+            .desired_rows(1)
+            .desired_width(area_campo.width())
+            .font(egui::FontId::proportional(14.5))
+            .hint_text(dica);
+        let saida_campo = egui::ScrollArea::vertical()
+            .id_salt(id.with("rolagem"))
+            .max_height(area_campo.height())
+            .auto_shrink([false, true])
+            .stick_to_bottom(true)
+            .show(&mut acima, |ui| campo.show(ui))
+            .inner;
+        self.linhas_vistas = saida_campo.galley.rows.len().max(1);
+        let resposta_campo = saida_campo.response;
+        if resposta_campo.changed() {
+            // Qualquer edição encerra a navegação: o texto vira o rascunho.
+            if let Some(h) = self.historicos.get_mut(&foco) {
+                h.editou();
+            }
+            self.aviso_historico = None;
+        }
+        // Clicar na folga da caixa também leva o teclado para o campo.
+        if ui.interact(area_campo, id.with("folga"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::Text).clicked() {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+
+        // Embaixo, a barra: anexar e para quem vai à esquerda; o microfone e o enviar à direita.
+        let mut baixo = ui.new_child(egui::UiBuilder::new().max_rect(barra).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        baixo.spacing_mut().item_spacing.x = 6.0;
+        if botao_redondo(&mut baixo, tema::Icone::Imagem, false, true)
+            .on_hover_text("Anexar imagens (PNG) do computador; para colar uma copiada, Ctrl+V")
+            .clicked()
+        {
+            self.escolher_imagens(ui.ctx(), tarefa);
+        }
+        if agentes.len() > 1
+            && let Some(i) = tema::segmentado(&mut baixo, &["Um agente", "Todos"], usize::from(self.para_todos))
+        {
+            self.para_todos = i == 1;
+        }
+        baixo.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if botao_enviar(ui, pode_enviar).on_hover_text("Enviar (Enter)").clicked() {
                 enviar = true;
             }
-            ui.add_space(8.0);
             if let Some(estado) = microfone {
                 self.clicou_microfone |= botao_microfone(ui, estado).clicked();
-                ui.add_space(4.0);
-            }
-            let dica = if self.para_todos { "Mensagem para todos os agentes da tarefa".to_string() } else { format!("Mensagem para {em_foco}") };
-            let campo = egui::TextEdit::multiline(&mut self.rascunho)
-                .id(id)
-                .return_key(teclas::quebra_de_linha())
-                // A margem vai na moldura: com uma moldura dada, o TextEdit
-                // ignora `.margin()`, e o texto ficava 7 px acima de "Para:".
-                .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 7)))
-                .desired_rows(1)
-                .desired_width(ui.available_width())
-                .font(egui::FontId::proportional(14.0))
-                .hint_text(dica);
-            if ui.add(campo).changed() {
-                // Qualquer edição encerra a navegação: o texto vira o rascunho.
-                if let Some(h) = self.historicos.get_mut(&foco) {
-                    h.editou();
-                }
-                self.aviso_historico = None;
             }
         });
 
@@ -517,6 +562,45 @@ impl Compositor {
         }
     }
 
+    /// Abre o seletor de arquivos numa thread (ele trava enquanto está
+    /// aberto); o que for escolhido volta pelo canal e é anexado no quadro seguinte.
+    fn escolher_imagens(&self, ctx: &egui::Context, tarefa: i64) {
+        let envio = self.escolhidos.0.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let escolhidos = rfd::FileDialog::new().set_title("Anexar imagens").add_filter("Imagem PNG", &["png", "PNG"]).pick_files().unwrap_or_default();
+            if !escolhidos.is_empty() {
+                let _ = envio.send((tarefa, escolhidos));
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    /// Anexa um PNG do disco, como a colagem: vai ao núcleo e a miniatura fica na caixa.
+    fn anexar_arquivo(&mut self, ctx: &egui::Context, tarefa: i64, caminho: &std::path::Path) {
+        let nome = caminho.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let lido = std::fs::read(caminho).map_err(|e| e.to_string()).and_then(|png| crate::registro::decodificar(&png, None).map(|img| (png, img)));
+        let (png, imagem) = match lido {
+            Ok(x) => x,
+            Err(e) => {
+                self.aviso = Some(format!("Não consegui abrir {nome}: só PNG ({e})"));
+                return;
+            }
+        };
+        if imagem.width() * imagem.height() > MAIOR_IMAGEM {
+            self.aviso = Some(format!("{nome} é grande demais para anexar."));
+            return;
+        }
+        match crate::api::anexar(tarefa, "mensagem", None, &png) {
+            Ok(anexo) => {
+                let miniatura = ctx.load_texture(format!("anexo-{}", anexo.id), imagem, TextureOptions::LINEAR);
+                self.anexos.push(Anexo { id: anexo.id, caminho: anexo.caminho, miniatura });
+                self.aviso = None;
+            }
+            Err(e) => self.aviso = Some(format!("Não consegui anexar {nome}: {e}")),
+        }
+    }
+
     fn colar_imagem(&mut self, ctx: &egui::Context, tarefa: i64) {
         let Ok(mut area) = arboard::Clipboard::new() else {
             return;
@@ -540,27 +624,61 @@ impl Compositor {
     }
 }
 
+/// O microfone ao lado do Enviar, uma pílula escura como a do ditado nos
+/// apps de conversa: vermelha enquanto ouve, apagada enquanto transcreve.
+/// Sem animação: a tela parada não redesenha.
+fn botao_microfone(ui: &mut egui::Ui, estado: voz::Estado) -> egui::Response {
+    let p = cores();
+    let (rect, resposta) = ui.allocate_exact_size(vec2(48.0, 32.0), egui::Sense::click());
+    let em_cima = resposta.hovered();
+    let (fundo, cor, dica) = match estado {
+        voz::Estado::Parado => (
+            if em_cima { tema::misturar(p.texto, p.fundo, 0.15) } else { p.texto },
+            p.fundo,
+            format!("Ditar · clique para começar e de novo para parar, ou segure {}", voz::ATALHO),
+        ),
+        voz::Estado::Abrindo | voz::Estado::Ouvindo => (p.erro, egui::Color32::WHITE, "Parar e transcrever".to_string()),
+        voz::Estado::Transcrevendo => (p.realce, p.suave, "Transcrevendo…".to_string()),
+    };
+    ui.painter().rect_filled(rect, CornerRadius::same(16), fundo);
+    tema::desenhar_icone(ui.painter(), rect.center(), tema::Icone::Microfone, cor);
+    resposta.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(dica)
+}
+
+/// O enviar: um círculo na cor do botão principal com a seta para cima;
+/// apagado enquanto não há o que mandar.
+fn botao_enviar(ui: &mut egui::Ui, ativo: bool) -> egui::Response {
+    let p = cores();
+    let (rect, resposta) = ui.allocate_exact_size(vec2(32.0, 32.0), if ativo { egui::Sense::click() } else { egui::Sense::hover() });
+    let fundo = match (ativo, resposta.hovered()) {
+        (false, _) => p.realce,
+        (true, true) => tema::misturar(tema::cor_do_botao_principal(), egui::Color32::WHITE, 0.12),
+        (true, false) => tema::cor_do_botao_principal(),
+    };
+    let cor = if ativo { egui::Color32::WHITE } else { p.suave };
+    let c = rect.center();
+    ui.painter().circle_filled(c, 16.0, fundo);
+    let traco = egui::Stroke::new(1.8, cor);
+    ui.painter().line_segment([c + vec2(0.0, 6.0), c + vec2(0.0, -6.0)], traco);
+    ui.painter().line_segment([c + vec2(-5.0, -1.0), c + vec2(0.0, -6.0)], traco);
+    ui.painter().line_segment([c + vec2(5.0, -1.0), c + vec2(0.0, -6.0)], traco);
+    if ativo { resposta.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resposta }
+}
+
+/// Um botão redondo só com ícone e a borda fina, como os da barra da
+/// referência (anexar).
+fn botao_redondo(ui: &mut egui::Ui, icone: tema::Icone, aceso: bool, ativo: bool) -> egui::Response {
+    let p = cores();
+    let (rect, resposta) = ui.allocate_exact_size(vec2(32.0, 32.0), if ativo { egui::Sense::click() } else { egui::Sense::hover() });
+    let fundo = if aceso || (ativo && resposta.hovered()) { p.realce } else { egui::Color32::TRANSPARENT };
+    ui.painter().circle(rect.center(), 15.5, fundo, egui::Stroke::new(1.0, p.borda));
+    tema::desenhar_icone(ui.painter(), rect.center(), icone, if ativo { p.texto } else { p.suave });
+    if ativo { resposta.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resposta }
+}
+
 /// A dica das teclas embaixo da caixa, cortada pelo tamanho (nunca com "…"):
 /// sai primeiro o Ctrl+V, depois a seta. "Enter envia · Shift+Enter nova
 /// linha" fica sempre.
-/// O microfone ao lado do Enviar: vermelho e cheio enquanto ouve, apagado
-/// enquanto transcreve. Sem animação: a tela parada não redesenha.
-fn botao_microfone(ui: &mut egui::Ui, estado: voz::Estado) -> egui::Response {
-    let p = cores();
-    let lado = 32.0;
-    match estado {
-        voz::Estado::Parado => tema::botao_icone(ui, tema::Icone::Microfone, lado)
-            .on_hover_text(format!("Ditar · clique para começar e de novo para parar, ou segure {}", voz::ATALHO)),
-        voz::Estado::Abrindo | voz::Estado::Ouvindo => {
-            let (rect, resposta) = ui.allocate_exact_size(vec2(lado, lado), egui::Sense::click());
-            ui.painter().circle_filled(rect.center(), lado / 2.0 - 1.0, p.erro);
-            tema::desenhar_icone(ui.painter(), rect.center(), tema::Icone::Microfone, egui::Color32::WHITE);
-            resposta.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Parar e transcrever")
-        }
-        voz::Estado::Transcrevendo => tema::botao_icone_com(ui, tema::Icone::Microfone, lado, false).on_hover_text("Transcrevendo…"),
-    }
-}
-
 fn dica_das_teclas(tem_historico: bool, cabe: impl Fn(&str) -> bool) -> String {
     let opcoes: &[&str] = if tem_historico {
         &["Enter envia · Shift+Enter nova linha · ↑ anteriores · Ctrl+V imagem", "Enter envia · Shift+Enter nova linha · ↑ anteriores"]

@@ -245,7 +245,7 @@ func textoParaOAgente(p dados.Pedido) string {
 	}
 	return fmt.Sprintf("[Pedido da %s · tarefa #%d · pedido %d] %s\n"+
 		"Responda pelas ferramentas da Colmeia: complementar_nota (tipo %s, período %s, pedido %d), "+
-		"anexe as capturas se houver (capturar_navegador ou anexar_imagem) e, só depois de tudo, concluir_pedido %d. "+
+		"se a mudança for visual, anexe a imagem da tela, tirando a captura agora se ainda não houver (capturar_navegador ou anexar_imagem), e, só depois de tudo, concluir_pedido %d. "+
 		"Seja breve (até 5 linhas): a nota aparece num slide.",
 		onde, p.TarefaID, p.ID, p.Texto, p.Tipo, p.Periodo, p.ID, p.ID)
 }

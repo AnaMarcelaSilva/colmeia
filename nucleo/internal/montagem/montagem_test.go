@@ -164,3 +164,48 @@ func TestDesenharColunasComSetas(t *testing.T) {
 		visto[p.Ref] = true
 	}
 }
+
+func TestCartaoDeTextoLigaImagensDaTarefa(t *testing.T) {
+	e := entradaDeExemplo()
+	bom := `{"topico":"Painel","frase":"O painel abre a gestão.","cartoes":[{"titulo":"Endereço da loja","texto":"Abre pelo endereço.","imagens":[41,41,40]},{"titulo":"Falta","texto":"Nada."}]}`
+	m, err := Validar(bom, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Cartoes[0].Imagens; len(got) != 2 || got[0] != 41 || got[1] != 40 {
+		t.Errorf("imagens ligadas sem repetir: %v", got)
+	}
+	for nome, texto := range map[string]string{
+		"imagem de outra tarefa":   `{"topico":"a","frase":"b","cartoes":[{"titulo":"c","texto":"d","imagens":[99]}]}`,
+		"cartão de imagem ligando": `{"topico":"a","frase":"b","cartoes":[{"titulo":"c","imagem":41,"imagens":[40]}]}`,
+	} {
+		if _, err := Validar(texto, e); err == nil {
+			t.Errorf("%s: aceitou", nome)
+		}
+	}
+	if _, motivo := ConferirImagens(Cartao{Texto: "x", Imagens: []int64{1, 2, 3, 4, 5, 6, 7}}, func(int64) bool { return true }); motivo == "" {
+		t.Error("aceitou mais imagens que o limite")
+	}
+	instrucoes, _ := Instrucoes(e)
+	if !strings.Contains(string(instrucoes), `"imagens":[14,15]`) {
+		t.Error("o pedido não explica as imagens ligadas")
+	}
+}
+
+func TestRemontarHerdaAsImagensLigadasPeloTitulo(t *testing.T) {
+	antiga := Montagem{Cartoes: []Cartao{{Titulo: "Fechar comanda", Texto: "a", Imagens: []int64{41, 99}}, {Titulo: "Falta", Texto: "b"}}}
+	nova := Montagem{Cartoes: []Cartao{{Titulo: "fechar comanda ", Texto: "a2"}, {Titulo: "Outro", Texto: "c"}, {Titulo: "Como ficou", Imagem: 41}}}
+	HerdarImagens(&nova, antiga, func(id int64) bool { return id == 41 })
+	if got := nova.Cartoes[0].Imagens; len(got) != 1 || got[0] != 41 {
+		t.Errorf("herdou: %v", got)
+	}
+	if len(nova.Cartoes[1].Imagens) != 0 || len(nova.Cartoes[2].Imagens) != 0 {
+		t.Errorf("ligou onde não devia: %+v", nova.Cartoes)
+	}
+	// O que o montador ligou fica como ele ligou.
+	nova = Montagem{Cartoes: []Cartao{{Titulo: "Fechar comanda", Texto: "a", Imagens: []int64{40}}}}
+	HerdarImagens(&nova, antiga, func(int64) bool { return true })
+	if got := nova.Cartoes[0].Imagens; len(got) != 1 || got[0] != 40 {
+		t.Errorf("trocou a escolha do montador: %v", got)
+	}
+}

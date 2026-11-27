@@ -110,6 +110,7 @@ func resumoDe(item Item, texto string) ItemResumo {
 // blocos citam o projeto junto da tarefa e o texto sai separado por
 // projeto, na ordem da barra lateral, para falar um de cada vez.
 func Daily(eventos []dados.Evento, c Contexto) ResumoDaily {
+	eventos, c = c.semConversas(eventos)
 	m := novoMontador(c)
 	itens := m.montar(eventos)
 	fuso := m.c.Fuso
@@ -436,6 +437,7 @@ type ResumoSprint struct {
 // histórico do escopo até o fim do período: os anteriores servem para saber
 // em que coluna cada tarefa estava no fim.
 func Sprint(eventos []dados.Evento, de, ate time.Time, c Contexto) ResumoSprint {
+	eventos, c = c.semConversas(eventos)
 	m := novoMontador(c)
 	itens := m.montar(eventos)
 	fuso := m.c.Fuso

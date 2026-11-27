@@ -107,8 +107,8 @@ pub fn icone_do_arquivo(nome: &str) -> tema::Icone {
     match ext.as_str() {
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" => tema::Icone::Imagem,
         "md" | "txt" | "rst" | "adoc" | "pdf" | "doc" | "docx" => tema::Icone::Texto,
-        "rs" | "go" | "ts" | "tsx" | "js" | "jsx" | "py" | "dart" | "java" | "kt" | "c" | "h" | "cpp" | "cs" | "rb" | "php" | "swift" | "sh" | "sql" | "css" | "scss"
-        | "html" | "vue" | "svelte" => tema::Icone::Codigo,
+        "rs" | "go" | "ts" | "tsx" | "js" | "jsx" | "py" | "dart" | "java" | "kt" | "c" | "h" | "cpp" | "cs" | "rb" | "php" | "swift" | "sh" | "sql"
+        | "css" | "scss" | "html" | "vue" | "svelte" => tema::Icone::Codigo,
         "json" | "yaml" | "yml" | "toml" | "xml" | "ini" | "env" | "lock" | "mod" | "sum" | "cfg" => tema::Icone::Esquema,
         _ => tema::Icone::Nota,
     }
@@ -417,7 +417,15 @@ impl Arvore {
         pedido
     }
 
-    fn linha(&mut self, ui: &mut egui::Ui, linha: &Linha, ctx: &egui::Context, id_foco: Id, mudadas: &HashMap<String, api::Mudanca>, pasta: &str) -> Option<PedidoGaveta> {
+    fn linha(
+        &mut self,
+        ui: &mut egui::Ui,
+        linha: &Linha,
+        ctx: &egui::Context,
+        id_foco: Id,
+        mudadas: &HashMap<String, api::Mudanca>,
+        pasta: &str,
+    ) -> Option<PedidoGaveta> {
         let p = cores();
         let largura = ui.available_width() - registro::MARGEM_ROLAGEM;
         let (rect, _) = ui.allocate_exact_size(vec2(largura, ALTURA_LINHA), Sense::hover());
@@ -594,7 +602,13 @@ impl Arvore {
                             ui.painter().rect_stroke(caixa, CornerRadius::same(tema::RAIO_CONTROLE), Stroke::new(1.0, p.borda), StrokeKind::Inside);
                         }
                         Some(Err(e)) => {
-                            ui.painter().text(corpo.center(), Align2::CENTER_CENTER, format!("Não consegui mostrar a imagem: {e}"), FontId::proportional(13.0), p.texto);
+                            ui.painter().text(
+                                corpo.center(),
+                                Align2::CENTER_CENTER,
+                                format!("Não consegui mostrar a imagem: {e}"),
+                                FontId::proportional(13.0),
+                                p.texto,
+                            );
                         }
                         None => tema::esqueleto(ui.painter(), corpo.shrink(16.0), tema::RAIO_CONTROLE),
                     }
@@ -624,7 +638,6 @@ impl Arvore {
         }
     }
 }
-
 
 fn markdown_pelo_nome(caminho: &str) -> bool {
     let nome = caminho.rsplit('/').next().unwrap_or(caminho).to_ascii_lowercase();

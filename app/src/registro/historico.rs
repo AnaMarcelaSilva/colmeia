@@ -35,6 +35,14 @@ pub(super) struct DiaConcluidas {
     tarefas: Vec<Concluida>,
 }
 
+/// Tira a tarefa da lista das concluídas (e o dia que ficar vazio).
+pub(super) fn tirar_concluida(dias: &mut Vec<DiaConcluidas>, tarefa: i64) {
+    for d in dias.iter_mut() {
+        d.tarefas.retain(|t| t.tarefa != tarefa);
+    }
+    dias.retain(|d| !d.tarefas.is_empty());
+}
+
 /// O que identifica as páginas carregadas: muda quando chega uma.
 pub(super) type ChaveDias = (usize, usize, i64);
 

@@ -169,6 +169,9 @@ pub struct Tarefa {
     /// fora dele ou num núcleo antigo): base do "Concluído só de hoje".
     #[serde(default)]
     pub concluida_dia: String,
+    /// "tarefa" (no quadro) ou "conversa" (só na tela das conversas).
+    #[serde(default)]
+    pub tipo: String,
 }
 
 /// Como um agente terminou.
@@ -656,6 +659,10 @@ pub struct Cartao {
     pub imagem: i64,
     #[serde(default)]
     pub legenda: String,
+    /// Num cartão de texto, as imagens da tarefa que mostram o que ele diz:
+    /// clicar no cartão leva a galeria até elas.
+    #[serde(default, deserialize_with = "lista_ou_nulo", skip_serializing_if = "Vec::is_empty")]
+    pub imagens: Vec<i64>,
 }
 
 /// A montagem de uma tarefa para a reunião (pacote montagem do núcleo).
@@ -698,6 +705,12 @@ pub fn remontar(tarefa: i64, com_agente: bool) -> Result<Montagem, String> {
 /// origem "sua" e o núcleo não a troca sozinho; só o remontar troca.
 pub fn gravar_montagem(tarefa: i64, topico: &str, frase: &str, cartoes: &[Cartao]) -> Result<Montagem, String> {
     chamar("PUT", &format!("/v1/tarefas/{tarefa}/montagem"), Some(json!({ "topico": topico, "frase": frase, "cartoes": cartoes })))
+}
+
+/// Troca as imagens ligadas ao cartão de texto `cartao` (a posição dele na
+/// lista da montagem) sem mudar a origem da montagem. Lista vazia desliga.
+pub fn ligar_imagens(tarefa: i64, cartao: usize, imagens: &[i64]) -> Result<Montagem, String> {
+    chamar("PUT", &format!("/v1/tarefas/{tarefa}/montagem/imagens"), Some(json!({ "cartao": cartao, "imagens": imagens })))
 }
 
 pub fn definir_montador(perfil: i64, ligado: bool) -> Result<(), String> {
@@ -1118,6 +1131,8 @@ pub struct NovaTarefa<'a> {
     pub titulo: &'a str,
     pub branch: &'a str,
     pub copia: bool,
+    /// "conversa": uma conversa solta, fora do quadro (vazio é tarefa).
+    pub tipo: &'a str,
     /// Com cópia: criar a branch a partir de `base`, ou usar uma que já existe.
     pub nova: bool,
     pub base: &'a str,
@@ -2255,8 +2270,15 @@ pub fn criar_tarefa(projeto: i64, t: &NovaTarefa) -> Result<Tarefa, String> {
     chamar(
         "POST",
         &format!("/v1/projetos/{projeto}/tarefas"),
-        Some(json!({ "titulo": t.titulo, "branch": t.branch, "local": local, "nova": t.nova, "base": t.base })),
+        Some(
+            json!({ "titulo": t.titulo, "branch": t.branch, "local": local, "nova": t.nova, "base": t.base, "tipo": if t.tipo.is_empty() { "tarefa" } else { t.tipo } }),
+        ),
     )
+}
+
+/// Uma conversa solta vira tarefa do quadro (o caminho de volta não existe).
+pub fn virar_tarefa(tarefa: i64) -> Result<Tarefa, String> {
+    chamar("PATCH", &format!("/v1/tarefas/{tarefa}"), Some(json!({ "tipo": "tarefa" })))
 }
 
 pub fn mover_tarefa(tarefa: i64, coluna: &str) -> Result<Tarefa, String> {
@@ -2308,6 +2330,36 @@ pub struct TextoAgente {
     pub rodando: bool,
 }
 
+/// Uma mensagem da conversa guardada pelo Claude Code.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct MensagemSessao {
+    #[serde(default)]
+    pub tipo: String,
+    #[serde(default)]
+    pub texto: String,
+    #[serde(default)]
+    pub nome: String,
+    #[serde(default)]
+    pub argumento: String,
+    #[serde(default)]
+    pub hora: String,
+}
+
+/// A conversa do agente lida do arquivo da sessão; `sessao` falso quando
+/// não há arquivo (a tela fica com o terminal).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct ConversaSessao {
+    #[serde(default)]
+    pub sessao: bool,
+    #[serde(default)]
+    pub mensagens: Vec<MensagemSessao>,
+}
+
+/// As últimas `maximo` mensagens da conversa do agente.
+pub fn conversa_do_agente(agente: i64, maximo: usize) -> Result<ConversaSessao, String> {
+    chamar("GET", &format!("/v1/agentes/{agente}/conversa?max={maximo}"), None)
+}
+
 /// As últimas `linhas` do terminal do agente (o núcleo guarda até 200).
 pub fn texto_do_agente(agente: i64, linhas: usize) -> Result<TextoAgente, String> {
     chamar("GET", &format!("/v1/agentes/{agente}/texto?linhas={linhas}"), None)
@@ -2321,6 +2373,12 @@ pub fn entrada_do_agente(agente: i64, texto: &str, enter: bool) -> Result<(), St
 
 pub fn iniciar_agente(agente: i64) -> Result<Agente, String> {
     chamar("POST", &format!("/v1/agentes/{agente}/iniciar"), Some(tamanho()))
+}
+
+/// Encerra o programa do agente, mas guarda o agente (parado) na tarefa:
+/// `iniciar_agente` liga de novo.
+pub fn parar_agente(agente: i64) -> Result<(), String> {
+    chamar::<serde_json::Value>("POST", &format!("/v1/agentes/{agente}/parar"), None).map(|_| ())
 }
 
 pub fn remover_agente(agente: i64) -> Result<(), String> {

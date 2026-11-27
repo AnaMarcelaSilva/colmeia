@@ -94,7 +94,8 @@ func (s *Servidor) aoGravarParaFrase(e dados.Evento, m map[string]any) {
 			ColunaAntes string `json:"coluna_antes"`
 		}
 		lerDados(e, &antes)
-		if (t.Coluna == "revisao" || t.Coluna == "concluido") && antes.ColunaAntes != t.Coluna {
+		// Uma conversa solta não vai à reunião: não pede frase.
+		if (t.Coluna == "revisao" || t.Coluna == "concluido") && antes.ColunaAntes != t.Coluna && !t.Conversa() {
 			// Indo ao Concluído (por você ou pelo agente a seu pedido): os agentes
 			// saem logo depois da frase, como no Remover de cada um (a linha do
 			// tempo guarda o que fizeram). O agente que conclui pela ferramenta

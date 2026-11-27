@@ -1056,6 +1056,20 @@ impl Colmeia {
         }
     }
 
+    /// Para o agente sem tirá-lo da tarefa: a conversa fica parada e
+    /// "Retomar conversa" liga de novo.
+    fn parar_agente(&mut self, id: i64, agora: f64) {
+        if let Err(e) = api::parar_agente(id) {
+            return self.erro(format!("Não consegui parar o agente: {e}"), agora);
+        }
+        for t in &mut self.modelo.tarefas {
+            if let Some(a) = t.agentes.iter_mut().find(|a| a.id == id) {
+                a.ativo = false;
+                t.derivar();
+            }
+        }
+    }
+
     fn remover_agente(&mut self, id: i64, agora: f64) {
         // Parar um agente que rodava não move a tarefa: a tela pergunta o que fazer.
         let parado = self.modelo.tarefas.iter().find(|t| t.agentes.iter().any(|a| a.id == id && a.ativo)).map(|t| Dialogo::AgenteParado {
@@ -1236,6 +1250,17 @@ impl Colmeia {
         !self.demo && self.pode_mudar() && !self.modelo.projetos.is_empty()
     }
 
+    /// "Nova conversa": uma conversa solta num projeto do recorte (o em
+    /// foco, ou o primeiro), sem tarefa no quadro.
+    fn nova_conversa(&mut self) {
+        let todos: Vec<Projeto> = self.projetos_no_escopo().into_iter().cloned().collect();
+        let projeto = self.projeto_em_foco().cloned().or_else(|| todos.first().cloned());
+        if let Some(projeto) = projeto {
+            let outros = if self.escopo.projeto().is_none() { todos } else { Vec::new() };
+            self.dialogo = Some(Dialogo::NovaConversa(dialogos::NovaConversa::new(projeto, outros)));
+        }
+    }
+
     /// O "+" de um projeto na barra lateral: a tarefa nova já nele.
     fn nova_tarefa_no_projeto(&mut self, projeto: i64) {
         if let Some(p) = self.modelo.projetos.iter().find(|p| p.id == projeto).cloned() {
@@ -1259,7 +1284,9 @@ impl Colmeia {
     fn reabrir(&mut self, id: i64, ctx: &egui::Context, agora: f64) {
         if let Some(t) = self.modelo.tarefas.iter_mut().find(|t| t.id == id) {
             t.coluna = Coluna::Backlog;
+            t.concluida_dia.clear();
             self.mover(id, Coluna::Backlog, ctx, agora);
+            self.registro.reaberta(id);
         }
     }
 
@@ -2119,6 +2146,30 @@ impl Colmeia {
     }
 
     /// O microfone da caixa (o clique ou o atalho): abre ou fecha.
+    /// O microfone da caixa de mensagem. Com o ditado desligado: se o modelo
+    /// já está no computador, liga e já ouve; senão abre só a pergunta do
+    /// download do ditado (que liga sozinho quando termina).
+    fn microfone(&mut self, tarefa: i64, ctx: &egui::Context, agora: f64) {
+        let Some(perfil) = self.perfil.as_ref() else { return };
+        if perfil.ditado {
+            return self.alternar_ditado(tarefa, false, ctx);
+        }
+        let id = perfil.id;
+        let preferido = perfil.voz.voz_modelo.clone();
+        let pronto = api::estado_voz().is_ok_and(|m| m.estado == "pronto");
+        if !pronto {
+            self.dialogo = Some(Dialogo::Ditado(dialogos::AjustesDitado::new(false, &preferido)));
+            return;
+        }
+        if let Err(e) = api::definir_ditado(id, true) {
+            return self.erro(format!("Não consegui ligar o ditado: {e}"), agora);
+        }
+        if let Some(p) = self.perfil.as_mut() {
+            p.ditado = true;
+        }
+        self.alternar_ditado(tarefa, false, ctx);
+    }
+
     fn alternar_ditado(&mut self, tarefa: i64, pelo_atalho: bool, ctx: &egui::Context) {
         if self.ditado.estado().ouvindo() {
             self.ditado.parar();
@@ -3601,7 +3652,8 @@ impl eframe::App for Colmeia {
                         && let Some(t) = self.modelo.tarefas.iter().find(|t| t.id == caixa.tarefa)
                     {
                         let teclado_livre = self.dialogo.is_none() && !self.banco.modal_aberto() && self.apresentacao.is_none() && self.palco.is_none();
-                        let microfone = self.perfil.as_ref().is_some_and(|p| p.ditado).then(|| self.ditado.estado());
+                        // Aqui o microfone aparece sempre: sem o ditado ligado, o clique abre os ajustes de voz.
+                        let microfone = self.perfil.is_some().then(|| self.ditado.estado());
                         if let Some(envio) = self.compositor.mostrar(ui, caixa.rect, &t.agentes, caixa.foco, caixa.tarefa, teclado_livre, microfone) {
                             for agente in envio.destinos {
                                 self.conversas.enviar(ui.ctx(), agente, envio.texto.clone());
@@ -3692,10 +3744,22 @@ impl eframe::App for Colmeia {
         for acao in acoes_conversas {
             match acao {
                 conversas::Acao::NovaTarefa => self.nova_tarefa(Coluna::Backlog),
+                conversas::Acao::NovaConversa => self.nova_conversa(),
+                conversas::Acao::VirarTarefa(tarefa) => match api::virar_tarefa(tarefa) {
+                    Ok(_) => self.avisar(TipoAviso::Neutro, "Agora é uma tarefa: está no Backlog do quadro", agora),
+                    Err(e) => self.erro(format!("Não consegui virar tarefa: {e}"), agora),
+                },
                 conversas::Acao::NovoAgente { tarefa, retomar } => self.adicionar_agente(tarefa, retomar),
                 conversas::Acao::Iniciar(agente) => self.iniciar_agente(agente, &ctx, agora),
+                conversas::Acao::Parar(agente) => self.parar_agente(agente, agora),
+                conversas::Acao::Apagar(tarefa) => {
+                    if let Some(t) = self.modelo.tarefas.iter().find(|t| t.id == tarefa) {
+                        self.dialogo =
+                            Some(Dialogo::RemoverTarefa { id: tarefa, titulo: t.titulo.clone(), copia: t.em_copia, conversa: t.conversa, erro: None });
+                    }
+                }
                 conversas::Acao::AbrirTarefa(tarefa) => self.abrir_tarefa(tarefa, None),
-                conversas::Acao::Microfone(tarefa) => self.alternar_ditado(tarefa, false, &ctx),
+                conversas::Acao::Microfone(tarefa) => self.microfone(tarefa, &ctx, agora),
             }
         }
         for acao in acoes_banco {
@@ -3739,7 +3803,7 @@ impl eframe::App for Colmeia {
                 quadro::Acao::Remover(id) if self.demo => self.modelo.tarefas.retain(|t| t.id != id),
                 quadro::Acao::Remover(id) => {
                     if let Some(t) = self.modelo.tarefas.iter().find(|t| t.id == id) {
-                        self.dialogo = Some(Dialogo::RemoverTarefa { id, titulo: t.titulo.clone(), copia: t.em_copia, erro: None });
+                        self.dialogo = Some(Dialogo::RemoverTarefa { id, titulo: t.titulo.clone(), copia: t.em_copia, conversa: t.conversa, erro: None });
                     }
                 }
             }
@@ -3806,6 +3870,13 @@ impl eframe::App for Colmeia {
                     self.dialogo = None;
                     self.mudar_escopo(Escopo::Projeto(id));
                 }
+                Resultado::ConversaCriada { tarefa, pasta } => {
+                    // A conversa fica na tela das conversas e o agente abre nela.
+                    self.tela = Tela::Conversas;
+                    self.conversas.escolher(tarefa);
+                    let opcoes = self.opcoes_de_agente();
+                    self.dialogo = Some(Dialogo::NovoAgente(dialogos::NovoAgente::new(tarefa, pasta, opcoes, false)));
+                }
                 Resultado::AgenteCriado(agente) => {
                     self.dialogo = None;
                     self.agente_criado(*agente, &ctx);
@@ -3819,7 +3890,8 @@ impl eframe::App for Colmeia {
                     self.captura = Some(Captura::Agendada { agente, tarefa, quadros: 1 });
                 }
                 Resultado::RemoverTarefa { id, titulo, copia } => {
-                    self.dialogo = Some(Dialogo::RemoverTarefa { id, titulo, copia, erro: None });
+                    let conversa = self.modelo.tarefas.iter().any(|t| t.id == id && t.conversa);
+                    self.dialogo = Some(Dialogo::RemoverTarefa { id, titulo, copia, conversa, erro: None });
                 }
                 Resultado::HistoricoLimpo(agente) => {
                     self.dialogo = None;

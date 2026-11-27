@@ -37,7 +37,9 @@ const NotaDaily = "A nota da daily é o que o usuário lê na reunião, num slid
 	"Por último, se faltar algo, um item começando com Falta, dizendo o que falta e de quem depende. " +
 	"Não escreva com sucesso, foi implementado, conforme solicitado, nem repita o título da tarefa. " +
 	"Até 900 caracteres e 12 linhas ao concluir. Markdown simples, só listas e negrito. " +
-	"Anexe uma imagem só quando há uma tela para mostrar depois da mudança (uma página no navegador da tarefa ou um app com interface) ou a tela do erro corrigido, no máximo duas. Nunca de terminal, código, log, teste ou diff. " +
+	"Quando a mudança é visual (uma tela, um botão, um layout, uma mensagem que aparece para quem usa, numa página no navegador da tarefa ou num app com interface), a nota leva a imagem da tela depois da mudança, ou a do erro corrigido, no máximo duas. " +
+	"Se ainda não há captura dessa tela, tire você antes de concluir: abra a tela e use capturar_navegador (página no navegador da tarefa) ou capture o app e anexe com anexar_imagem. " +
+	"Se não der para abrir a tela (falta ambiente, login ou aparelho), diga isso no item Falta. Mudança sem tela (API, banco, regra interna) não leva imagem. Nunca de terminal, código, log, teste ou diff. " +
 	"Não escreva na lousa da tarefa ao concluir, a não ser que o usuário peça um desenho; a lousa da reunião é montada pelo núcleo a partir da nota."
 
 // ExemploNotaDaily é uma nota no formato, com um projeto fictício.
@@ -58,5 +60,6 @@ func PedidoDaily(onde string) string {
 	return "A tarefa foi para " + onde + ". Grave a nota da daily para a reunião, no formato da descrição de complementar_nota. " +
 		"A primeira linha diz o que mudou para quem usa, depois um item por mudança começando pelo substantivo (um fluxo novo vai numerado), e por último o que falta e de quem depende, se faltar algo. " +
 		"Quando foi um erro, diga o sintoma, a causa e o que passou a valer. O que é novo (coluna, tabela, endpoint, campo, tela) é dito como novo, com o nome técnico e a tecnologia: o time precisa saber o que passou a existir. " +
-		"Sem nomes de arquivo, função, commit, branch, caminho ou SQL. Anexe uma captura só se houver uma tela para mostrar."
+		"Sem nomes de arquivo, função, commit, branch, caminho ou SQL. " +
+		"Se a mudança é visual, a nota precisa da imagem da tela depois da mudança: se ainda não há captura, tire agora. Mudança sem tela não leva imagem."
 }

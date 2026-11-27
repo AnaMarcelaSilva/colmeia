@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 
-use canal::conversa::{self, Bloco, Ferramenta};
 use crate::resumo::{Aviso, Contagem, Escolha, Tipo};
+use canal::conversa::{self, Bloco, Ferramenta};
 
 /// As cores da abelha, escolhidas por ela mesma (independente do tema da
 /// Colmeia): o mesmo jogo de quatro da Colmeia, nos tons que a abelha usa.

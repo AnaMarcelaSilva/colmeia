@@ -102,7 +102,7 @@ pub struct Vista<'a> {
 
 impl Vista<'_> {
     fn mostra(&self, t: &Tarefa) -> bool {
-        self.no_escopo.contains(&t.projeto_id) && self.filtro.is_none_or(|b| t.branch == b)
+        !t.conversa && self.no_escopo.contains(&t.projeto_id) && self.filtro.is_none_or(|b| t.branch == b)
     }
 }
 

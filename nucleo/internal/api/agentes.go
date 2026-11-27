@@ -29,9 +29,11 @@ func (s *Servidor) rotasAgentes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/tarefas/{id}/agentes", s.criarAgente)
 	mux.HandleFunc("GET /v1/tarefas/{id}/sessoes", s.listarSessoes)
 	mux.HandleFunc("POST /v1/agentes/{id}/iniciar", s.iniciarAgente)
+	mux.HandleFunc("POST /v1/agentes/{id}/parar", s.pararAgente)
 	mux.HandleFunc("DELETE /v1/agentes/{id}", s.removerAgente)
 	mux.HandleFunc("GET /v1/agentes/{id}/terminal", s.terminalDoAgente)
 	mux.HandleFunc("GET /v1/agentes/{id}/texto", s.textoDoAgente)
+	mux.HandleFunc("GET /v1/agentes/{id}/conversa", s.conversaDoAgente)
 	mux.HandleFunc("POST /v1/agentes/{id}/entrada", s.entradaDoAgente)
 }
 
@@ -168,6 +170,27 @@ func (s *Servidor) removerAgente(w http.ResponseWriter, r *http.Request) {
 	responderJSON(w, map[string]any{"ok": true})
 }
 
+// pararAgente: POST /v1/agentes/{id}/parar encerra o programa do agente,
+// mas guarda o agente e o terminal (com o que foi escrito): a conversa fica
+// na lista, parada, e "iniciar" liga de novo. Os pedidos abertos dele falham.
+func (s *Servidor) pararAgente(w http.ResponseWriter, r *http.Request) {
+	id, err := idDaRota(r)
+	if err != nil {
+		responderErro(w, err)
+		return
+	}
+	agente, err := s.Banco.Agente(r.Context(), id)
+	if err != nil {
+		responderErro(w, err)
+		return
+	}
+	if s.Agentes.Ativa(id) {
+		s.falharPedidosDoAgente(r.Context(), id, motivoDaFalha(terminal.PelaRemocao))
+		s.Agentes.Parar(id)
+	}
+	responderJSON(w, s.comEstado(agente, "", nil))
+}
+
 // removerAgentePorID fecha o agente e o apaga, deixando os eventos dele.
 func (s *Servidor) removerAgentePorID(ctx context.Context, id int64) error {
 	s.Agentes.Fechar(id)
@@ -191,6 +214,54 @@ func (s *Servidor) removerAgentesDaTarefa(ctx context.Context, tarefa int64) err
 	return nil
 }
 
+// conversaDoAgente: GET /v1/agentes/{id}/conversa?max=400 devolve as
+// mensagens da conversa do Claude Code do agente, lidas do arquivo que ele
+// guarda (inteiras, sem as quebras do terminal, mesmo com a tela cheia dele).
+// "sessao" vem falso quando não há arquivo (outra ferramenta, ou a conversa
+// ainda não começou): a tela lê o terminal.
+func (s *Servidor) conversaDoAgente(w http.ResponseWriter, r *http.Request) {
+	id, err := idDaRota(r)
+	if err != nil {
+		responderErro(w, err)
+		return
+	}
+	maximo := 400
+	if n, err := strconv.Atoi(r.URL.Query().Get("max")); err == nil && n > 0 {
+		maximo = min(n, 2000)
+	}
+	agente, err := s.Banco.Agente(r.Context(), id)
+	if err != nil {
+		responderErro(w, err)
+		return
+	}
+	vazio := map[string]any{"sessao": false, "mensagens": []sessoes.Mensagem{}}
+	if agente.Ferramenta != "claude" || !sessoes.IDValido(agente.Sessao) {
+		responderJSON(w, vazio)
+		return
+	}
+	tarefa, projeto, perfil, err := s.Banco.Tarefa(r.Context(), agente.TarefaID)
+	if err != nil {
+		responderErro(w, err)
+		return
+	}
+	separada, err := s.pastaSeparada(r.Context(), perfil, "claude")
+	if err != nil {
+		responderErro(w, err)
+		return
+	}
+	configuracao, err := sessoes.PastaDeConfiguracao(separada)
+	if err != nil {
+		responderErro(w, err)
+		return
+	}
+	mensagens, err := sessoes.Mensagens(sessoes.Caminho(configuracao, tarefa.Pasta(projeto), agente.Sessao), maximo)
+	if err != nil {
+		responderJSON(w, vazio)
+		return
+	}
+	responderJSON(w, map[string]any{"sessao": true, "mensagens": mensagens})
+}
+
 // textoDoAgente: GET /v1/agentes/{id}/texto?linhas=40 devolve as últimas
 // linhas do terminal como texto puro, para quem lê fora da Colmeia (a abelha
 // fixa). Sem o agente rodando, "rodando" vem falso e as linhas vazias.
@@ -201,8 +272,11 @@ func (s *Servidor) textoDoAgente(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	linhas, _ := strconv.Atoi(r.URL.Query().Get("linhas"))
-	if linhas <= 0 || linhas > 200 {
+	// Até o que a tela guarda (a rolagem e a tela visível); acima disso, tudo.
+	if linhas <= 0 {
 		linhas = 40
+	} else if linhas > 600 {
+		linhas = 600
 	}
 	sessao, ok := s.Agentes.Pegar(id)
 	if !ok {
@@ -404,9 +478,12 @@ func (s *Servidor) abrirTerminal(ctx context.Context, a dados.Agente, tamanho te
 	if err := s.Banco.Registrar(ctx, "agente.iniciou", contexto.Escopo(), contexto); err != nil {
 		log.Printf("agente %d: gravando o início: %v", a.ID, err)
 	}
-	// Um agente que começa numa tarefa do Backlog põe a tarefa em andamento.
-	// Um terminal comum não: aberto e parado, ele não é trabalho acontecendo.
-	if contexto.Coluna == "backlog" && a.Ferramenta != "shell" {
+	// Um agente que começa numa tarefa do Backlog põe a tarefa em andamento;
+	// numa concluída (você retomou a conversa para continuar), reabre a
+	// tarefa: ela volta ao quadro, senão ficaria escondida nas concluídas de
+	// outro dia. Um terminal comum não: aberto e parado, ele não é trabalho
+	// acontecendo.
+	if (contexto.Coluna == "backlog" || contexto.Coluna == "concluido") && a.Ferramenta != "shell" {
 		trabalhando := "trabalhando"
 		if _, err := s.Banco.AtualizarTarefa(ctx, contexto.TarefaID, dados.Mudanca{Coluna: &trabalhando}, dados.OrigemAutomatica); err != nil {
 			log.Printf("tarefa %d: mudança automática de coluna: %v", contexto.TarefaID, err)

@@ -375,6 +375,9 @@ func migrar(db *sql.DB) error {
 		// Quando a tarefa entrou no Concluído (vazio fora dele): o quadro mostra
 		// só o concluído de hoje, e o dia é o da tarefa, não o do agente.
 		{"tarefas", "concluida_em", "TEXT NOT NULL DEFAULT ''"},
+		// "tarefa" (no quadro) ou "conversa" (conversa solta num projeto,
+		// fora do quadro e da reunião, que pode virar tarefa depois). Versão 18.
+		{"tarefas", "tipo", "TEXT NOT NULL DEFAULT 'tarefa' CHECK (tipo IN ('tarefa', 'conversa'))"},
 		// Mostrar o aviso de segredos antes de capturar um terminal.
 		{"perfis", "aviso_captura", "INTEGER NOT NULL DEFAULT 1"},
 		// Mostrar o tempo dos agentes no registro (desligado por padrão).
@@ -571,6 +574,12 @@ func migrar(db *sql.DB) error {
 	if versao < 17 {
 		if err := migrarMontagens(db); err != nil {
 			return fmt.Errorf("preparando as montagens editadas na tela: %w", err)
+		}
+	}
+	// Versão 18: as conversas soltas (tarefas.tipo, coluna de migrar).
+	if versao < 18 {
+		if _, err := db.Exec(`PRAGMA user_version = 18`); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -1213,6 +1222,8 @@ var (
 	Ferramentas  = []string{"claude", "codex", "gemini", "opencode"}
 	// Um agente pode ser uma das ferramentas ou um shell comum.
 	TiposAgente = append([]string{"shell"}, Ferramentas...)
+	// Uma tarefa do quadro ou uma conversa solta (fora do quadro e da reunião).
+	TiposTarefa = []string{TipoTarefa, TipoConversa}
 	ModosConta  = []string{"sistema", "separada"}
 )
 

@@ -251,6 +251,8 @@ pub struct Tarefa {
     /// Onde os agentes trabalham: a pasta do projeto ou a cópia isolada da tarefa.
     pub pasta: String,
     pub em_copia: bool,
+    /// Uma conversa solta: fora do quadro, só na tela das conversas.
+    pub conversa: bool,
     /// Agentes da tarefa; cada um tem um terminal no núcleo enquanto roda.
     pub agentes: Vec<AgenteTela>,
     /// Por que a tarefa está esperando você (na demonstração, fixo; no uso
@@ -278,6 +280,7 @@ impl Tarefa {
             branch: String::new(),
             pasta: String::new(),
             em_copia: false,
+            conversa: false,
             agentes: Vec::new(),
             motivo: None,
             motivo_desde: String::new(),
@@ -298,6 +301,7 @@ impl Tarefa {
         self.titulo = t.titulo;
         self.coluna = Coluna::da_chave(&t.coluna);
         self.coluna_auto = t.coluna_auto;
+        self.conversa = t.tipo == "conversa";
         self.concluida_dia = t.concluida_dia;
         self.branch = t.branch;
         self.pasta = if em_copia { t.copia } else { projeto.caminho.clone() };
@@ -1124,6 +1128,7 @@ pub fn projetos_demo() -> Vec<Projeto> {
 pub fn gerar_demo(quantidade: usize) -> Vec<Tarefa> {
     let projetos = projetos_demo();
     let nova = |id: i64, projeto: usize, titulo: &str, coluna: Coluna, branch: &str, agentes: Vec<i64>, motivo: Option<&'static str>| Tarefa {
+        conversa: false,
         id,
         projeto_id: projetos[projeto].id,
         projeto: projetos[projeto].nome.clone(),

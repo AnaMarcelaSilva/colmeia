@@ -90,7 +90,7 @@ func (m *montagens) rodar(trabalho func()) {
 func (s *Servidor) aoGravarParaMontagem(e dados.Evento) {
 	switch e.Tipo {
 	case "nota.atualizada", "anexo.adicionado", "anexo.removido", "tarefa.atualizada", "tarefa.transferida",
-		"lousa.agente", "agente.terminou", "pedido.respondido":
+		"tarefa.virou_tarefa", "lousa.agente", "agente.terminou", "pedido.respondido":
 		if e.Escopo.Tarefa != 0 {
 			s.agendarMontagem(e.Escopo.Perfil, e.Escopo.Tarefa, false)
 		}
@@ -99,6 +99,10 @@ func (s *Servidor) aoGravarParaMontagem(e dados.Evento) {
 		s.montagens.rodar(func() { s.remontarLousasDaReuniao(context.Background(), e.Escopo.Perfil) })
 	}
 }
+
+// errConversaNaReuniao: uma conversa solta não é montada (ela não vai à
+// reunião). Não é falha: a montagem automática só deixa de rodar.
+var errConversaNaReuniao = dados.ErrInvalido{Motivo: "uma conversa solta não vai para a reunião; transforme-a em tarefa antes"}
 
 // agendarMontagem marca a tarefa: a simples sai logo, a com IA depois do
 // tempo quieto (ou já, com `agora`).
@@ -148,6 +152,9 @@ func (s *Servidor) entradaDaTarefa(ctx context.Context, tarefa int64) (montagem.
 	t, projeto, perfil, err := s.Banco.Tarefa(ctx, tarefa)
 	if err != nil {
 		return montagem.Entrada{}, 0, err
+	}
+	if t.Conversa() {
+		return montagem.Entrada{}, perfil, errConversaNaReuniao
 	}
 	p, err := s.Banco.Perfil(ctx, perfil)
 	if err != nil {
@@ -214,6 +221,15 @@ func (s *Servidor) entradaDaTarefa(ctx context.Context, tarefa int64) (montagem.
 	return e, perfil, nil
 }
 
+// imagensDaEntrada aceita as imagens que a montagem da tarefa conhece.
+func imagensDaEntrada(e montagem.Entrada) func(int64) bool {
+	ids := map[int64]bool{}
+	for _, i := range e.Imagens {
+		ids[i.ID] = true
+	}
+	return func(id int64) bool { return ids[id] }
+}
+
 // guardada converte a montagem para o banco (os cartões como JSON).
 func guardada(m montagem.Montagem) (dados.Montagem, error) {
 	cartoes, err := json.Marshal(m.Cartoes)
@@ -240,7 +256,7 @@ func (s *Servidor) montarSimples(tarefa int64, redesenhar, avisar bool) (montage
 	ctx := context.Background()
 	e, perfil, err := s.entradaDaTarefa(ctx, tarefa)
 	if err != nil {
-		if !errors.Is(err, dados.ErrNaoEncontrado) {
+		if !errors.Is(err, dados.ErrNaoEncontrado) && !errors.Is(err, errConversaNaReuniao) {
 			log.Printf("tarefa %d: montando para a reunião: %v", tarefa, err)
 		}
 		return montagem.Montagem{}, err
@@ -253,10 +269,14 @@ func (s *Servidor) montarSimples(tarefa int64, redesenhar, avisar bool) (montage
 	// Uma montagem do montador fica até ele montar de novo (ela é melhor e
 	// o montador já está agendado): a simples só a troca com o montador
 	// desligado no perfil.
-	if atual, ok, err := s.Banco.MontagemDaTarefa(ctx, tarefa); err == nil && ok && atual.Origem == montagem.OrigemMontador {
+	atual, tem, err := s.Banco.MontagemDaTarefa(ctx, tarefa)
+	if err == nil && tem && atual.Origem == montagem.OrigemMontador {
 		if p, err := s.Banco.Perfil(ctx, perfil); err == nil && (p.Montador || atual.Base == m.Base) {
 			return montada(atual), nil
 		}
+	}
+	if err == nil && tem {
+		montagem.HerdarImagens(&m, montada(atual), imagensDaEntrada(e))
 	}
 	return s.guardarMontagem(ctx, perfil, m, redesenhar, avisar)
 }
@@ -331,8 +351,12 @@ func (s *Servidor) montarComIA(tarefa int64) {
 		return
 	}
 	// Você pode ter editado a montagem enquanto o montador pensava.
-	if atual, ok, err := s.Banco.MontagemDaTarefa(ctx, tarefa); err == nil && ok && atual.Origem == montagem.OrigemSua {
+	atual, tem, err := s.Banco.MontagemDaTarefa(ctx, tarefa)
+	if err == nil && tem && atual.Origem == montagem.OrigemSua {
 		return
+	}
+	if err == nil && tem {
+		montagem.HerdarImagens(&resultado, montada(atual), imagensDaEntrada(e))
 	}
 	s.guardarMontagem(ctx, perfil, resultado, true, true)
 }
@@ -499,6 +523,7 @@ func (s *Servidor) rotasMontagens(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/tarefas/{id}/montagem", s.lerMontagem)
 	mux.HandleFunc("POST /v1/tarefas/{id}/montagem", s.remontar)
 	mux.HandleFunc("PUT /v1/tarefas/{id}/montagem", s.editarMontagem)
+	mux.HandleFunc("PUT /v1/tarefas/{id}/montagem/imagens", s.ligarImagens)
 	mux.HandleFunc("POST /v1/perfis/{id}/daily/lousa", s.abrirLousaDaDaily)
 	mux.HandleFunc("POST /v1/sprints/{id}/lousa", s.abrirLousaDaSprint)
 }
@@ -607,13 +632,16 @@ func (s *Servidor) editarMontagem(w http.ResponseWriter, r *http.Request) {
 			responderErro(w, dados.ErrInvalido{Motivo: "o texto de um cartão vai até " + strconv.Itoa(maxTextoSua) + " caracteres"})
 			return
 		}
-		if c.Imagem != 0 {
-			a, err := s.Banco.Anexo(r.Context(), c.Imagem)
-			if err != nil || a.PerfilID != perfil || a.Removido || a.Tipo != "imagem" {
-				responderErro(w, dados.ErrInvalido{Motivo: "a imagem de um cartão não é um anexo deste perfil"})
-				return
-			}
+		if c.Imagem != 0 && !s.imagemDaTarefa(r.Context(), 0, perfil, c.Imagem) {
+			responderErro(w, dados.ErrInvalido{Motivo: "a imagem de um cartão não é um anexo deste perfil"})
+			return
 		}
+		lista, motivo := montagem.ConferirImagens(c, func(a int64) bool { return s.imagemDaTarefa(r.Context(), id, perfil, a) })
+		if motivo != "" {
+			responderErro(w, dados.ErrInvalido{Motivo: motivo})
+			return
+		}
+		c.Imagens = lista
 		m.Cartoes = append(m.Cartoes, c)
 	}
 	switch {
@@ -626,6 +654,61 @@ func (s *Servidor) editarMontagem(w http.ResponseWriter, r *http.Request) {
 	}
 	m, err = s.guardarMontagem(r.Context(), perfil, m, true, true)
 	if err != nil {
+		responderErro(w, err)
+		return
+	}
+	responderJSON(w, m)
+}
+
+// imagemDaTarefa diz se o anexo é uma imagem do perfil, não removida e,
+// com `tarefa`, da tarefa (ou sem tarefa, como as que você cola num cartão).
+func (s *Servidor) imagemDaTarefa(ctx context.Context, tarefa, perfil, anexo int64) bool {
+	a, err := s.Banco.Anexo(ctx, anexo)
+	return err == nil && a.PerfilID == perfil && !a.Removido && a.Tipo == "imagem" && (tarefa == 0 || a.TarefaID == 0 || a.TarefaID == tarefa)
+}
+
+// ligarImagens: PUT /v1/tarefas/{id}/montagem/imagens, {"cartao": n,
+// "imagens": [ids]} troca as imagens ligadas ao cartão de texto n (a posição
+// na lista dos cartões) sem mudar a origem da montagem: ligar uma imagem não
+// transforma a montagem do montador em "escrita por você". Lista vazia
+// desliga todas. Responde a montagem gravada.
+func (s *Servidor) ligarImagens(w http.ResponseWriter, r *http.Request) {
+	id, err := idDaRota(r)
+	if err != nil {
+		responderErro(w, err)
+		return
+	}
+	var pedido struct {
+		Cartao  int     `json:"cartao"`
+		Imagens []int64 `json:"imagens"`
+	}
+	if err := ler(r, &pedido); err != nil {
+		responderErro(w, err)
+		return
+	}
+	_, _, perfil, err := s.Banco.Tarefa(r.Context(), id)
+	if err != nil {
+		responderErro(w, err)
+		return
+	}
+	m, err := s.montagemDaTarefa(r.Context(), id)
+	if err != nil {
+		responderErro(w, err)
+		return
+	}
+	if pedido.Cartao < 0 || pedido.Cartao >= len(m.Cartoes) || m.Cartoes[pedido.Cartao].Imagem != 0 {
+		responderErro(w, dados.ErrInvalido{Motivo: "esse cartão não existe ou é de imagem"})
+		return
+	}
+	c := m.Cartoes[pedido.Cartao]
+	c.Imagens = pedido.Imagens
+	lista, motivo := montagem.ConferirImagens(c, func(a int64) bool { return s.imagemDaTarefa(r.Context(), id, perfil, a) })
+	if motivo != "" {
+		responderErro(w, dados.ErrInvalido{Motivo: motivo})
+		return
+	}
+	m.Cartoes[pedido.Cartao].Imagens = lista
+	if m, err = s.guardarMontagem(r.Context(), perfil, m, true, true); err != nil {
 		responderErro(w, err)
 		return
 	}

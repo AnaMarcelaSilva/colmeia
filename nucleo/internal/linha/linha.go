@@ -96,6 +96,51 @@ func (c Contexto) antesComAssunto(posA, posB int, a, b int64, nomeA, nomeB strin
 	return c.antesNaOrdem(a, b, nomeA, nomeB)
 }
 
+// semConversas tira as conversas soltas do que a daily e a sprint olham: os
+// eventos delas e elas das tarefas atuais. Uma conversa é a que é conversa
+// agora ou, já removida, a que nasceu conversa e não virou tarefa (pelo
+// histórico). A que virou tarefa entra inteira, desde a conversa.
+func (c Contexto) semConversas(eventos []dados.Evento) ([]dados.Evento, Contexto) {
+	conversas := map[int64]bool{}
+	for _, e := range eventos {
+		switch e.Tipo {
+		case "tarefa.criada":
+			var d struct {
+				Tipo string `json:"tipo"`
+			}
+			if json.Unmarshal(e.Dados, &d) == nil && d.Tipo == dados.TipoConversa {
+				conversas[e.Escopo.Tarefa] = true
+			}
+		case "tarefa.virou_tarefa":
+			delete(conversas, e.Escopo.Tarefa)
+		}
+	}
+	for id, t := range c.Tarefas {
+		if t.Conversa {
+			conversas[id] = true
+		} else {
+			delete(conversas, id)
+		}
+	}
+	if len(conversas) == 0 {
+		return eventos, c
+	}
+	restantes := make([]dados.Evento, 0, len(eventos))
+	for _, e := range eventos {
+		if !conversas[e.Escopo.Tarefa] {
+			restantes = append(restantes, e)
+		}
+	}
+	tarefas := make(map[int64]TarefaAtual, len(c.Tarefas))
+	for id, t := range c.Tarefas {
+		if !conversas[id] {
+			tarefas[id] = t
+		}
+	}
+	c.Tarefas = tarefas
+	return restantes, c
+}
+
 // semForaDaDaily tira os itens das tarefas fora da daily de hoje.
 func (c Contexto) semForaDaDaily(itens []Item) []Item { return semFora(itens, c.ForaDaDaily) }
 
@@ -173,6 +218,9 @@ type TarefaAtual struct {
 	Titulo    string
 	Coluna    string
 	ProjetoID int64
+	// Conversa: é uma conversa solta, fora do quadro. A linha do tempo
+	// mostra o que acontece nela; a daily e a sprint, não (veja semConversas).
+	Conversa bool
 }
 
 // Item é uma linha da linha do tempo.
@@ -448,13 +496,25 @@ func (m *montador) passar(e dados.Evento) {
 		item := m.novo(e, quando, TipoCriou)
 		item.titulo = d.Titulo
 		item.Texto = "Criou a tarefa “" + d.Titulo + "”"
+		item.Curto = "Tarefa criada."
+		// No evento da criação, o tipo da tarefa ("conversa" ou "tarefa").
+		if d.Tipo == dados.TipoConversa {
+			item.Texto = "Começou a conversa “" + d.Titulo + "”"
+			item.Curto = "Conversa começada."
+		}
 		if nome := m.nomeProjeto(projeto); nome != "" {
 			item.Texto += " em " + nome
 		}
 		item.Texto += "."
-		item.Curto = "Tarefa criada."
 	case "tarefa.atualizada":
 		m.atualizada(e, quando, d, t)
+	case "tarefa.virou_tarefa":
+		// A mudança de título ou de coluna no mesmo pedido conta como de costume.
+		m.atualizada(e, quando, d, t)
+		item := m.novo(e, quando, TipoCriou)
+		item.titulo = m.titulo(tarefa)
+		item.Texto = "A conversa " + m.cita(tarefa, projeto) + " virou tarefa."
+		item.Curto = "Conversa virou tarefa."
 	case "tarefa.transferida":
 		if t.ID != 0 {
 			m.titulos[tarefa] = t.Titulo

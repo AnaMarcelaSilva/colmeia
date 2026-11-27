@@ -63,6 +63,12 @@ pub(crate) enum Pedido {
     EditarMontagem(i64),
     SalvarMontagem,
     CancelarMontagem,
+    /// As imagens ligadas ao cartão de texto `cartao` (a posição na montagem).
+    LigarImagens {
+        tarefa: i64,
+        cartao: usize,
+        imagens: Vec<i64>,
+    },
 }
 
 /// Como a pauta aparece.
@@ -79,7 +85,8 @@ pub(crate) struct OpcoesPauta {
 }
 
 /// As imagens da tarefa na ordem da galeria: as que a montagem escolheu
-/// primeiro (com a legenda dela), depois as outras, sem os vídeos.
+/// primeiro (com a legenda dela), depois as ligadas às seções, na ordem das
+/// seções (as setas seguem a fala), e as outras, sem os vídeos.
 pub(super) fn imagens_do_slide(s: &api::Slide) -> Vec<(i64, String)> {
     let mut lista: Vec<(i64, String)> = Vec::new();
     if let Some(m) = &s.montagem {
@@ -87,6 +94,13 @@ pub(super) fn imagens_do_slide(s: &api::Slide) -> Vec<(i64, String)> {
             if c.imagem != 0 && s.anexos.iter().any(|a| a.id == c.imagem && !a.video()) && !lista.iter().any(|(id, _)| *id == c.imagem) {
                 let legenda = if c.legenda.trim().is_empty() { c.titulo.clone() } else { c.legenda.clone() };
                 lista.push((c.imagem, legenda));
+            }
+        }
+        for id in m.cartoes.iter().filter(|c| c.imagem == 0).flat_map(|c| &c.imagens) {
+            if let Some(a) = s.anexos.iter().find(|a| a.id == *id && !a.video())
+                && !lista.iter().any(|(i, _)| i == id)
+            {
+                lista.push((a.id, a.nome.clone()));
             }
         }
     }
@@ -309,7 +323,8 @@ impl Registro {
                 let apagado = s.apresentada && !ativa;
                 let cor_titulo = tom(if apagado { p.suave } else { p.texto });
                 let fonte = if ativa { forte(13.5) } else { FontId::proportional(13.5) };
-                let y_titulo = if op.compacta { meio - 9.0 } else { meio - 8.0 };
+                // `texto_cortado` já centra o texto no y dado.
+                let y_titulo = if op.compacta { meio } else { meio - 8.0 };
                 let cortou = texto_cortado(pintor, pos2(x, y_titulo), topico(s), fonte, cor_titulo, largura);
                 if !op.compacta {
                     let sub = format!("#{} · {}", s.tarefa_id, s.titulo.trim_end_matches('.'));
@@ -513,9 +528,34 @@ impl Registro {
             let topo_cartoes = ui.cursor().top();
             let x_cartoes = ui.cursor().left();
             let mut y = topo_cartoes;
+            // A imagem que a galeria mostra agora: o cartão ligado a ela acende.
+            let indice_imagem = leitor.imagem.get(&s.tarefa_id).copied().unwrap_or(0).min(imagens.len().saturating_sub(1));
+            let imagem_atual = imagens.get(indice_imagem).map(|(id, _)| *id);
             if let Some(m) = &s.montagem {
-                for c in m.cartoes.iter().filter(|c| c.imagem == 0) {
-                    y = cartao(ui, pos2(x_cartoes, y), largura_texto, c, e) + 8.0 * e;
+                for (i, c) in m.cartoes.iter().enumerate().filter(|(_, c)| c.imagem == 0) {
+                    // As posições na galeria das imagens ligadas (as que ela tem).
+                    let ligadas: Vec<usize> = c.imagens.iter().filter_map(|id| imagens.iter().position(|(a, _)| a == id)).collect();
+                    let em_foco = !ligadas.is_empty() && imagem_atual.is_some_and(|a| c.imagens.contains(&a));
+                    let (fim, r) = cartao(ui, pos2(x_cartoes, y), largura_texto, c, e, ligadas.len(), em_foco);
+                    y = fim + 8.0 * e;
+                    if ligadas.is_empty() {
+                        continue;
+                    }
+                    let resposta = ui.interact(r, Id::new(("cartao-com-imagem", s.tarefa_id, i)), Sense::click());
+                    resposta.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("seção {}", c.titulo.trim())));
+                    let resposta = resposta.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if ligadas.len() == 1 {
+                        "Mostrar a imagem desta seção"
+                    } else {
+                        "Mostrar as imagens desta seção (clique de novo para a próxima)"
+                    });
+                    if resposta.clicked() {
+                        // Já numa imagem da seção, vai para a próxima dela.
+                        let proxima = match ligadas.iter().position(|&g| g == indice_imagem) {
+                            Some(k) => ligadas[(k + 1) % ligadas.len()],
+                            None => ligadas[0],
+                        };
+                        leitor.imagem.insert(s.tarefa_id, proxima);
+                    }
                 }
             }
             if s.montagem.as_ref().is_none_or(|m| m.cartoes.iter().all(|c| c.imagem != 0)) && !s.nota.trim().is_empty() {
@@ -525,7 +565,10 @@ impl Registro {
                     largura_texto,
                     &api::Cartao { titulo: "Nota".into(), texto: s.nota.trim().to_string(), ..Default::default() },
                     e,
-                ) + 8.0 * e;
+                    0,
+                    false,
+                )
+                .0 + 8.0 * e;
             }
             let fim_texto = y;
             if !imagens.is_empty() {
@@ -535,8 +578,17 @@ impl Registro {
                     (x_cartoes, fim_texto + 4.0 * e, largura.min(680.0 * e))
                 };
                 let altura_galeria = (largura_galeria - 80.0) * 9.0 / 16.0 + 30.0 * e;
-                let fim =
-                    self.galeria_do_painel(ui, Rect::from_min_size(pos2(x, topo), vec2(largura_galeria, altura_galeria)), s, &imagens, leitor, e, &mut pedidos);
+                let ligar = acoes && op.conectado && !s.removida;
+                let fim = self.galeria_do_painel(
+                    ui,
+                    Rect::from_min_size(pos2(x, topo), vec2(largura_galeria, altura_galeria)),
+                    s,
+                    &imagens,
+                    leitor,
+                    e,
+                    ligar,
+                    &mut pedidos,
+                );
                 y = y.max(fim);
             }
             ui.allocate_rect(Rect::from_min_max(pos2(x_cartoes, topo_cartoes), pos2(x_cartoes + largura, y)), Sense::hover());
@@ -600,6 +652,7 @@ impl Registro {
         imagens: &[(i64, String)],
         leitor: &mut Leitor,
         e: f32,
+        ligar: bool,
         pedidos: &mut Vec<Pedido>,
     ) -> f32 {
         let p = cores();
@@ -648,7 +701,44 @@ impl Registro {
         let x_conta = moldura.right() - conta.size().x;
         ui.painter().galley(pos2(x_conta, y), conta, p.suave);
         texto_cortado(ui.painter(), pos2(moldura.left(), y), legenda, FontId::proportional(12.5 * e), p.texto, x_conta - moldura.left() - 12.0);
-        caixa.bottom()
+        // Embaixo, a seção desta imagem: um menu com os cartões de texto
+        // para ligar ou desligar (a imagem pode ficar em mais de um).
+        let cartoes: Vec<(usize, &api::Cartao)> =
+            s.montagem.as_ref().map(|m| m.cartoes.iter().enumerate().filter(|(_, c)| c.imagem == 0).collect()).unwrap_or_default();
+        if !ligar || cartoes.is_empty() {
+            return caixa.bottom();
+        }
+        let secoes: Vec<&str> = cartoes.iter().filter(|(_, c)| c.imagens.contains(anexo)).map(|(_, c)| c.titulo.trim()).collect();
+        let rotulo = match secoes.as_slice() {
+            [] => "Ligar a uma seção".to_string(),
+            [uma] => format!("Seção: {}", if uma.is_empty() { "sem título" } else { uma }),
+            varias => format!("Seções: {}", varias.len()),
+        };
+        let lugar = Rect::from_min_size(pos2(moldura.left(), y + 20.0 * e), vec2(moldura.width(), 24.0 * e));
+        let mut faixa = ui.new_child(egui::UiBuilder::new().max_rect(lugar).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        let resposta = tema::link_com(&mut faixa, &rotulo, true).on_hover_text("Ligar esta imagem a uma seção: clicar na seção traz a imagem para o foco");
+        // A seta do menu, desenhada (a fonte não tem o "▾").
+        let c = pos2(resposta.rect.right() + 9.0, resposta.rect.center().y);
+        let traco = Stroke::new(1.3, p.destaque);
+        ui.painter().line_segment([c + vec2(-3.5, -1.5), c + vec2(0.0, 2.0)], traco);
+        ui.painter().line_segment([c + vec2(0.0, 2.0), c + vec2(3.5, -1.5)], traco);
+        egui::Popup::menu(&resposta).show(|ui| {
+            ui.set_min_width(240.0);
+            for (i, c) in &cartoes {
+                let ligada = c.imagens.contains(anexo);
+                let titulo = if c.titulo.trim().is_empty() { "Sem título" } else { c.titulo.trim() };
+                if tema::opcao_menu(ui, titulo, ligada) {
+                    let mut lista = c.imagens.clone();
+                    if ligada {
+                        lista.retain(|id| id != anexo);
+                    } else {
+                        lista.push(*anexo);
+                    }
+                    pedidos.push(Pedido::LigarImagens { tarefa: s.tarefa_id, cartao: *i, imagens: lista });
+                }
+            }
+        });
+        caixa.bottom().max(lugar.bottom())
     }
 }
 
@@ -672,7 +762,7 @@ impl Registro {
         ui.add_space(8.0);
         let mut tirar = None;
         let n = m.cartoes.len();
-        for (i, (titulo, texto)) in m.cartoes.iter_mut().enumerate() {
+        for (i, (titulo, texto, _)) in m.cartoes.iter_mut().enumerate() {
             egui::Frame::new()
                 .fill(Color32::from_white_alpha(6))
                 .stroke(Stroke::new(1.0, p.borda))
@@ -708,7 +798,7 @@ impl Registro {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             if tema::botao_secundario_com(ui, "+ Seção", !m.salvando).clicked() {
-                m.cartoes.push((String::new(), String::new()));
+                m.cartoes.push((String::new(), String::new(), Vec::new()));
             }
             ui.label(egui::RichText::new("Ctrl+Enter salva · Esc desfaz · comece a linha com - para fazer itens").color(p.suave).size(11.5));
         });
@@ -716,7 +806,9 @@ impl Registro {
             ui.label(egui::RichText::new(aviso).color(p.erro).size(12.5));
         }
         // As teclas valem com o foco em qualquer campo da edição.
-        let foco = ctx.memory(|mem| mem.focused()).is_some_and(|f| f == id_frase || (0..n).any(|i| f == Id::new(("montagem-titulo", tarefa, i)) || f == Id::new(("montagem-texto", tarefa, i))));
+        let foco = ctx
+            .memory(|mem| mem.focused())
+            .is_some_and(|f| f == id_frase || (0..n).any(|i| f == Id::new(("montagem-titulo", tarefa, i)) || f == Id::new(("montagem-texto", tarefa, i))));
         if foco && !m.salvando {
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 pedidos.push(Pedido::CancelarMontagem);
@@ -730,7 +822,10 @@ impl Registro {
 
 /// Um cartão da montagem: o título em caixa alta e o texto com os itens,
 /// com a mesma folga em cima e embaixo. Devolve o fundo.
-fn cartao(ui: &mut egui::Ui, pos: egui::Pos2, largura: f32, c: &api::Cartao, e: f32) -> f32 {
+/// Um cartão de texto. `ligadas` é quantas imagens da galeria são dele (o
+/// ícone no canto) e `em_foco`, se a galeria mostra uma delas agora (o
+/// cartão acende). Devolve o fundo e o retângulo.
+fn cartao(ui: &mut egui::Ui, pos: egui::Pos2, largura: f32, c: &api::Cartao, e: f32, ligadas: usize, em_foco: bool) -> (f32, Rect) {
     let p = cores();
     let falta = c.titulo.eq_ignore_ascii_case("falta");
     let estilo = EstiloNota {
@@ -754,8 +849,20 @@ fn cartao(ui: &mut egui::Ui, pos: egui::Pos2, largura: f32, c: &api::Cartao, e: 
     let altura_titulo = if com_titulo { 14.0 * e + 6.0 * e } else { 0.0 };
     let altura = margem + altura_titulo + nota.altura + margem;
     let r = Rect::from_min_size(pos, vec2(largura, altura));
-    let (fundo, borda) = if falta { (p.erro.gamma_multiply(0.08), p.erro.gamma_multiply(0.3)) } else { (Color32::from_white_alpha(6), p.borda) };
-    ui.painter().rect(r, CornerRadius::same(tema::RAIO_CARTAO), fundo, Stroke::new(1.0, borda), StrokeKind::Inside);
+    let (fundo, borda) = match (falta, em_foco) {
+        (_, true) => (tema::fundo_tingido(p, p.destaque, tema::claro()), p.destaque.gamma_multiply(0.8)),
+        (true, false) => (p.erro.gamma_multiply(0.08), p.erro.gamma_multiply(0.3)),
+        (false, false) => (Color32::from_white_alpha(6), p.borda),
+    };
+    ui.painter().rect(r, CornerRadius::same(tema::RAIO_CARTAO), fundo, Stroke::new(if em_foco { 1.5 } else { 1.0 }, borda), StrokeKind::Inside);
+    // As imagens ligadas: o ícone e quantas, no canto de cima.
+    if ligadas > 0 {
+        let cor = if em_foco { p.destaque } else { p.suave };
+        let texto = ui.painter().layout_no_wrap(ligadas.to_string(), FontId::proportional(11.0 * e), cor);
+        let c = pos2(r.right() - 14.0 * e - texto.size().x - 14.0, r.top() + margem + 7.0 * e);
+        tema::desenhar_icone(ui.painter(), c, Icone::Imagem, cor);
+        ui.painter().galley(pos2(c.x + 11.0, c.y - texto.size().y / 2.0), texto, cor);
+    }
     let x = r.left() + 14.0 * e;
     if com_titulo {
         texto_cortado(
@@ -764,12 +871,12 @@ fn cartao(ui: &mut egui::Ui, pos: egui::Pos2, largura: f32, c: &api::Cartao, e: 
             &titulo.to_uppercase(),
             forte(11.0 * e),
             if falta { p.erro } else { p.suave },
-            largura - 28.0 * e,
+            largura - 28.0 * e - if ligadas > 0 { 44.0 } else { 0.0 },
         );
     }
     nota.pintar(ui.painter(), pos2(x, r.top() + margem + altura_titulo));
     ui.allocate_rect(r, Sense::hover());
-    r.bottom()
+    (r.bottom(), r)
 }
 
 /// O visto de apresentada: um círculo vazio que vira check.

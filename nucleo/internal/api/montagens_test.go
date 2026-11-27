@@ -3,6 +3,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -313,5 +314,73 @@ func TestMontagemSuaSoSaiNoRemontar(t *testing.T) {
 	}
 	if _, lida := pedirComo(t, tokenTela, "GET", srv.URL+"/v1/tarefas/1/montagem", nil); lida["origem"] != "simples" {
 		t.Fatalf("depois do remontar: %v", lida)
+	}
+}
+
+func TestLigarImagensAoCartaoMantemAOrigem(t *testing.T) {
+	esperaSimples, esperaMontador := EsperaSimples, EsperaMontador
+	EsperaSimples, EsperaMontador = 10*time.Millisecond, time.Hour
+	t.Cleanup(func() { EsperaSimples, EsperaMontador = esperaSimples, esperaMontador })
+	srv, servidor := servidorComAgentes(t)
+	montarTarefas(t, srv.URL)
+	pedirComo(t, tokenTela, "PUT", srv.URL+"/v1/tarefas/1/notas", map[string]string{"tipo": "daily", "periodo": hoje(), "texto": formato.ExemploNotaDaily})
+	pedidoAnexo, _ := http.NewRequest("POST", srv.URL+"/v1/tarefas/1/anexos?origem=captura&legenda=tela", bytes.NewReader(pngPequeno(t)))
+	pedidoAnexo.Header.Set("Content-Type", "image/png")
+	pedidoAnexo.Header.Set("Authorization", "Bearer "+tokenTela)
+	resposta, err := http.DefaultClient.Do(pedidoAnexo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var anexo map[string]any
+	json.NewDecoder(resposta.Body).Decode(&anexo)
+	resposta.Body.Close()
+	if status := resposta.StatusCode; status != http.StatusOK {
+		t.Fatalf("anexar: %d %v", status, anexo)
+	}
+	imagem := int64(anexo["id"].(float64))
+	m, err := servidor.montarSimples(1, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	texto := -1
+	for i, c := range m.Cartoes {
+		if c.Imagem == 0 && c.Titulo != "Falta" {
+			texto = i
+			break
+		}
+	}
+	if texto < 0 {
+		t.Fatalf("sem cartão de texto: %+v", m.Cartoes)
+	}
+
+	// Cartão que não existe, imagem de fora e cartão de imagem: recusados.
+	for nome, corpo := range map[string]map[string]any{
+		"cartão fora":    {"cartao": 99, "imagens": []int64{imagem}},
+		"imagem de fora": {"cartao": texto, "imagens": []int64{9999}},
+	} {
+		if status, _ := pedirComo(t, tokenTela, "PUT", srv.URL+"/v1/tarefas/1/montagem/imagens", corpo); status != http.StatusBadRequest {
+			t.Errorf("%s: %d", nome, status)
+		}
+	}
+
+	status, lida := pedirComo(t, tokenTela, "PUT", srv.URL+"/v1/tarefas/1/montagem/imagens", map[string]any{"cartao": texto, "imagens": []int64{imagem}})
+	cartoes, _ := lida["cartoes"].([]any)
+	if status != http.StatusOK || lida["origem"] != "simples" || len(cartoes) <= texto || fmt.Sprint(cartoes[texto].(map[string]any)["imagens"]) != fmt.Sprintf("[%d]", imagem) {
+		t.Fatalf("ligar: %d %v", status, lida)
+	}
+
+	// A nota muda e a simples refaz a montagem: a ligação continua no cartão de mesmo título.
+	pedirComo(t, tokenTela, "PUT", srv.URL+"/v1/tarefas/1/notas", map[string]string{"tipo": "daily", "periodo": hoje(), "texto": formato.ExemploNotaDaily + "\n"})
+	m, err = servidor.montarSimples(1, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Cartoes) <= texto || len(m.Cartoes[texto].Imagens) != 1 || m.Cartoes[texto].Imagens[0] != imagem {
+		t.Errorf("remontada perdeu a ligação: %+v", m.Cartoes)
+	}
+
+	// Lista vazia desliga.
+	if _, lida := pedirComo(t, tokenTela, "PUT", srv.URL+"/v1/tarefas/1/montagem/imagens", map[string]any{"cartao": texto, "imagens": []int64{}}); lida["cartoes"].([]any)[texto].(map[string]any)["imagens"] != nil {
+		t.Errorf("desligar: %v", lida)
 	}
 }

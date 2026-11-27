@@ -221,6 +221,11 @@ enum Resposta {
         tarefa: i64,
         resultado: Result<api::Montagem, String>,
     },
+    /// A resposta de ligar ou desligar imagens de um cartão.
+    ImagensLigadas {
+        tarefa: i64,
+        resultado: Result<api::Montagem, String>,
+    },
 }
 
 /// Uma linha em edição: na sprint, o título e a descrição só dela; na daily,
@@ -238,8 +243,10 @@ pub(super) struct EdicaoMontagem {
     pub tarefa: i64,
     pub topico: String,
     pub frase: String,
-    /// (título, texto) de cada cartão de texto; os de imagem ficam como estão.
-    pub cartoes: Vec<(String, String)>,
+    /// (título, texto, imagens ligadas) de cada cartão de texto; os de
+    /// imagem ficam como estão. As imagens ligadas não se editam aqui (é na
+    /// galeria), mas voltam no salvar.
+    pub cartoes: Vec<(String, String, Vec<i64>)>,
     pub salvando: bool,
     pub focar: bool,
     pub aviso: Option<String>,
@@ -495,6 +502,12 @@ impl Registro {
         }
     }
 
+    /// Uma imagem da galeria do leitor já carregada (só nas fotos).
+    #[cfg(test)]
+    pub fn imagem_de_teste(&mut self, ctx: &egui::Context, anexo: i64, img: egui::ColorImage) {
+        self.imagens.por_de_teste(ctx, anexo, img);
+    }
+
     /// Um registro pronto para as fotos das telas: sem núcleo (nada é
     /// pedido) e com os decks dados.
     #[cfg(test)]
@@ -527,12 +540,12 @@ impl Registro {
     fn abrir_edicao_da_montagem(&mut self, s: &api::Slide) {
         let topico = leitor::topico(s).to_string();
         let frase = leitor::frase_do(s);
-        let mut cartoes: Vec<(String, String)> = match &s.montagem {
-            Some(m) => m.cartoes.iter().filter(|c| c.imagem == 0).map(|c| (c.titulo.clone(), c.texto.clone())).collect(),
+        let mut cartoes: Vec<(String, String, Vec<i64>)> = match &s.montagem {
+            Some(m) => m.cartoes.iter().filter(|c| c.imagem == 0).map(|c| (c.titulo.clone(), c.texto.clone(), c.imagens.clone())).collect(),
             None => Vec::new(),
         };
         if cartoes.is_empty() && !s.nota.trim().is_empty() {
-            cartoes.push(("Nota".into(), s.nota.trim().to_string()));
+            cartoes.push(("Nota".into(), s.nota.trim().to_string(), Vec::new()));
         }
         self.composicao = Default::default();
         self.edicao_montagem = Some(EdicaoMontagem { tarefa: s.tarefa_id, topico, frase, cartoes, salvando: false, focar: true, aviso: None });
@@ -550,8 +563,8 @@ impl Registro {
         let mut cartoes: Vec<api::Cartao> = e
             .cartoes
             .iter()
-            .filter(|(t, x)| !t.trim().is_empty() || !x.trim().is_empty())
-            .map(|(t, x)| api::Cartao { titulo: t.trim().to_string(), texto: x.trim().to_string(), ..Default::default() })
+            .filter(|(t, x, _)| !t.trim().is_empty() || !x.trim().is_empty())
+            .map(|(t, x, imagens)| api::Cartao { titulo: t.trim().to_string(), texto: x.trim().to_string(), imagens: imagens.clone(), ..Default::default() })
             .collect();
         if let Some(m) = deck.and_then(|d| d.slides.iter().find(|s| s.tarefa_id == e.tarefa)).and_then(|s| s.montagem.as_ref()) {
             cartoes.extend(m.cartoes.iter().filter(|c| c.imagem != 0).cloned());
@@ -564,6 +577,19 @@ impl Registro {
         e.aviso = None;
         let (tarefa, topico, frase) = (e.tarefa, e.topico.trim().to_string(), e.frase.trim().to_string());
         em_segundo_plano(&self.canal.0, ctx, move || Resposta::MontagemSalva { tarefa, resultado: api::gravar_montagem(tarefa, &topico, &frase, &cartoes) });
+    }
+
+    /// Liga (ou desliga) imagens a um cartão. A tela muda na hora e o
+    /// núcleo confirma; se ele recusar, a página busca o deck de novo.
+    pub(super) fn ligar_imagens(&mut self, ctx: &egui::Context, tarefa: i64, cartao: usize, imagens: Vec<i64>) {
+        for deck in [self.deck_daily.as_mut(), self.deck_sprint.as_mut()].into_iter().flatten() {
+            if let Some(c) =
+                deck.slides.iter_mut().filter(|s| s.tarefa_id == tarefa).filter_map(|s| s.montagem.as_mut()).find_map(|m| m.cartoes.get_mut(cartao))
+            {
+                c.imagens = imagens.clone();
+            }
+        }
+        em_segundo_plano(&self.canal.0, ctx, move || Resposta::ImagensLigadas { tarefa, resultado: api::ligar_imagens(tarefa, cartao, &imagens) });
     }
 
     pub(super) fn remontar(&mut self, ctx: &egui::Context, tarefa: i64, com_agente: bool) {
@@ -593,6 +619,15 @@ impl Registro {
             Aba::Daily => self.pedir_daily(ctx),
             Aba::Sprint => self.pedir_sprint(ctx),
         }
+    }
+
+    /// A tarefa foi reaberta: sai da lista das concluídas na hora, sem
+    /// esperar a página ser buscada de novo (rolada, ela só conta a novidade).
+    pub fn reaberta(&mut self, tarefa: i64) {
+        if let Some((_, dias)) = self.concluidas.as_mut() {
+            historico::tirar_concluida(dias, tarefa);
+        }
+        self.marcar_suja();
     }
 
     /// Algo mudou com o registro fora da tela (no quadro, numa tarefa ou na
@@ -778,6 +813,7 @@ impl Registro {
                     self.abrir_edicao_da_montagem(s);
                 }
                 leitor::Pedido::SalvarMontagem => self.salvar_montagem(ctx),
+                leitor::Pedido::LigarImagens { tarefa, cartao, imagens } => self.ligar_imagens(ctx, tarefa, cartao, imagens),
                 leitor::Pedido::CancelarMontagem => self.edicao_montagem = None,
                 leitor::Pedido::Imagem { tarefa, anexo, legenda } => self.abrir_visor(ctx, anexo, &legenda, "", tarefa),
                 leitor::Pedido::RenomearAssunto(id, nome) => self.nome_assunto = Some((id, nome)),
@@ -1381,6 +1417,20 @@ impl Registro {
                         Err(erro) => e.aviso = Some(format!("Não consegui salvar: {erro}")),
                     }
                 }
+                Resposta::ImagensLigadas { tarefa, resultado } => match resultado {
+                    Ok(m) => {
+                        for deck in [self.deck_daily.as_mut(), self.deck_sprint.as_mut()].into_iter().flatten() {
+                            for s in deck.slides.iter_mut().filter(|s| s.tarefa_id == tarefa) {
+                                s.montagem = Some(m.clone());
+                            }
+                        }
+                    }
+                    Err(erro) => {
+                        acoes.push(Acao::Avisar(TipoAviso::Erro, format!("Não consegui ligar a imagem: {erro}")));
+                        self.pedir_daily(ctx);
+                        self.pedir_sprint(ctx);
+                    }
+                },
                 Resposta::Remontada { com_agente, resultado } => match resultado {
                     Ok(_) => {
                         let texto = if com_agente { "Montagem refeita; o montador com IA termina em instantes" } else { "Montagem refeita" };

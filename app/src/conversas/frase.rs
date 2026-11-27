@@ -268,14 +268,25 @@ pub fn largura_das_partes(partes: &[Parte]) -> f32 {
     partes.iter().map(|p| p.tamanho().x).fold(0.0, f32::max)
 }
 
-/// Desenha as partes de cima para baixo a partir de `pos`.
-pub fn desenhar_partes(pintor: &egui::Painter, pos: Pos2, partes: Vec<Parte>, cor: Color32) {
+/// Um texto já medido como rótulo selecionável em `rect`: dá para arrastar
+/// o mouse por cima, de uma frase à outra, e copiar com Ctrl+C.
+/// O lugar já foi reservado por quem chama: o rótulo vai num filho que não
+/// ocupa espaço (com `ui.put`, o cursor voltaria para o fim deste texto e o
+/// bloco seguinte subiria por cima de uma tabela abaixo dele).
+pub fn texto_selecionavel(ui: &mut egui::Ui, rect: Rect, g: Arc<egui::Galley>) {
+    let mut filho = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
+    filho.add(egui::Label::new(egui::WidgetText::Galley(g)).selectable(true));
+}
+
+/// Desenha as partes de cima para baixo a partir de `pos`, com o texto
+/// corrido selecionável.
+pub fn mostrar_partes(ui: &mut egui::Ui, pos: Pos2, partes: Vec<Parte>, cor: Color32) {
     let mut y = pos.y;
     for p in partes {
         let alto = p.tamanho().y;
         match p {
-            Parte::Texto(g) => pintor.galley(pos2(pos.x, y), g, cor),
-            Parte::Tabela(t) => desenhar_tabela(pintor, pos2(pos.x, y), &t, cor),
+            Parte::Texto(g) => texto_selecionavel(ui, Rect::from_min_size(pos2(pos.x, y), g.size()), g),
+            Parte::Tabela(t) => desenhar_tabela(ui.painter(), pos2(pos.x, y), &t, cor),
         }
         y += alto + ENTRE_PARTES;
     }

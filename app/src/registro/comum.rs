@@ -526,6 +526,13 @@ impl CacheImagens {
         self.mapa.get(&id)
     }
 
+    /// Põe uma imagem pronta no cache, sem buscar no núcleo (só nas fotos).
+    #[cfg(test)]
+    pub fn por_de_teste(&mut self, ctx: &egui::Context, id: i64, img: ColorImage) {
+        let t = ctx.load_texture(format!("{}-{id}", self.prefixo), img, TextureOptions::LINEAR);
+        self.mapa.insert(id, Miniatura::Pronta(t));
+    }
+
     pub fn esquecer(&mut self, id: i64) {
         self.mapa.remove(&id);
         self.uso.retain(|x| *x != id);

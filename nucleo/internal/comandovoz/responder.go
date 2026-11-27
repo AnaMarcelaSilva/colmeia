@@ -24,6 +24,9 @@ type Tarefa struct {
 	ProjetoID int64
 	Titulo    string
 	Coluna    string
+	// Conversa: uma conversa solta, fora do quadro. Ela não entra no que
+	// espera você nem na lista da abelha; abrir pelo nome continua valendo.
+	Conversa bool
 }
 
 // Agente com o que o núcleo sabe dele agora. Nome é o da ferramenta, como a
@@ -228,11 +231,13 @@ func comMotivo(a Agente) string {
 // você", uma vez por tarefa.
 func oQueEspera(q Quadro) Resposta {
 	titulo := map[int64]string{}
+	vista := map[int64]bool{}
 	for _, t := range q.Tarefas {
 		titulo[t.ID] = t.Titulo
+		// As conversas soltas ficam de fora: marcadas como já vistas.
+		vista[t.ID] = t.Conversa
 	}
 	var itens []string
-	vista := map[int64]bool{}
 	for _, a := range q.Agentes {
 		if !a.Ativo || a.Estado != "aguardando" || vista[a.TarefaID] {
 			continue

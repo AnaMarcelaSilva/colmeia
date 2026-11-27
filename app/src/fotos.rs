@@ -205,6 +205,78 @@ fn daily_leitor_tela_cheia() {
     foto(&mut h, "daily-leitor-tela-cheia");
 }
 
+/// Uma seção com imagem ligada: a galeria mostra a imagem dela, o cartão
+/// acende com o ícone e a contagem, e embaixo da galeria fica a seção da
+/// imagem para ligar ou desligar.
+#[test]
+fn daily_leitor_imagem_ligada_a_secao() {
+    let mut deck = deck_daily();
+    let s = deck.slides.iter_mut().find(|s| s.tarefa_id == 78).unwrap();
+    s.anexos = vec![
+        api::AnexoSlide { id: 501, tipo: "imagem".into(), nome: "transferir.png".into(), largura: 1200, altura: 800, ..Default::default() },
+        api::AnexoSlide { id: 502, tipo: "imagem".into(), nome: "mesa-livre.png".into(), largura: 1200, altura: 800, ..Default::default() },
+    ];
+    let m = s.montagem.as_mut().unwrap();
+    m.cartoes[2].imagens = vec![501];
+    m.cartoes[1].imagens = vec![502];
+    let mut r = registro::Registro::de_teste(1, api::Recorte::Perfil, Some(deck), None);
+    r.conectado = true;
+    let mut carregadas = false;
+    let mut h = harness(1600.0, 900.0, move |ui| {
+        if !carregadas {
+            r.imagem_de_teste(ui.ctx(), 501, tela_ficticia(false));
+            r.imagem_de_teste(ui.ctx(), 502, tela_ficticia(true));
+            carregadas = true;
+        }
+        r.mostrar(ui, registro::Aba::Daily, 1, api::Recorte::Perfil, &[], &[], &HashSet::new());
+    });
+    h.get_by_label("tarefa 78").click();
+    h.run();
+    // Abre na imagem da primeira seção com imagem (Sintoma e causa).
+    foto(&mut h, "daily-leitor-imagem-ligada");
+    // Clicar em outra seção leva a galeria até a imagem dela.
+    h.get_by_label("seção Como funciona").click();
+    h.run();
+    foto(&mut h, "daily-leitor-imagem-ligada-clique");
+    // O menu embaixo da imagem liga ou desliga a imagem de cada seção.
+    h.get_by_label("Seção: Como funciona").click();
+    h.run();
+    foto(&mut h, "daily-leitor-imagem-ligada-menu");
+}
+
+/// Uma captura de tela fictícia para a galeria: um mapa de mesas (com a
+/// mesa "livre" marcada) ou a janela de transferir a comanda.
+fn tela_ficticia(mesas: bool) -> egui::ColorImage {
+    let (l, a) = (1200usize, 800usize);
+    let mut px = vec![egui::Color32::from_rgb(24, 24, 32); l * a];
+    let mut ret = |x0: usize, y0: usize, x1: usize, y1: usize, c: egui::Color32| {
+        for y in y0..y1.min(a) {
+            for x in x0..x1.min(l) {
+                px[y * l + x] = c;
+            }
+        }
+    };
+    ret(0, 0, l, 70, egui::Color32::from_rgb(38, 38, 52));
+    ret(30, 22, 260, 48, egui::Color32::from_rgb(90, 90, 120));
+    if mesas {
+        for i in 0..8 {
+            let (cx, cy) = (80 + (i % 4) * 270, 140 + (i / 4) * 300);
+            let c = if i == 5 { egui::Color32::from_rgb(60, 170, 110) } else { egui::Color32::from_rgb(170, 80, 80) };
+            ret(cx, cy, cx + 220, cy + 220, c);
+            ret(cx + 20, cy + 170, cx + 200, cy + 196, egui::Color32::from_rgb(240, 240, 240));
+        }
+    } else {
+        ret(0, 70, l, a, egui::Color32::from_rgb(18, 18, 24));
+        ret(300, 180, 900, 620, egui::Color32::from_rgb(44, 44, 60));
+        ret(340, 220, 700, 256, egui::Color32::from_rgb(230, 230, 240));
+        for i in 0..3 {
+            ret(340, 300 + i * 70, 860, 350 + i * 70, egui::Color32::from_rgb(64, 64, 84));
+        }
+        ret(640, 540, 860, 590, egui::Color32::from_rgb(124, 92, 230));
+    }
+    egui::ColorImage::new([l, a], px)
+}
+
 /// O clique pelo nome estável do item (como a Key dos widget tests do
 /// Flutter): a tarefa 62 vira a escolhida e o painel troca.
 #[test]
@@ -266,6 +338,7 @@ fn tarefa_ficticia(id: i64, titulo: &str, projeto: i64, coluna: Coluna, agente: 
         branch: format!("feat/tarefa-{id}"),
         pasta: "/home/ana/projetos/loja-web".into(),
         em_copia: false,
+        conversa: false,
         agentes,
         motivo: None,
         motivo_desde: String::new(),
@@ -319,14 +392,24 @@ fn linhas_ficticias() -> Vec<String> {
         "⏺ Edit(src/carrinho/desconto.ts)",
         "  ⎿ Updated src/carrinho/desconto.ts with 4 additions and 1 removal",
         "",
-        "╭──────────────────────────────────────────────╮",
-        "│ Bash command                                  │",
-        "│ npm test -- desconto                          │",
-        "│ Do you want to proceed?                       │",
-        "│ ❯ 1. Yes                                      │",
-        "│   2. Yes, and don't ask again this session    │",
-        "│   3. No, and tell Claude what to do differently │",
-        "╰──────────────────────────────────────────────╯",
+        "",
+        "✻ Churned for 8s · done 8:43",
+        "",
+        "────────────────────────────────────────────────────────────",
+        " Bash command",
+        " Tip: auto mode handles these prompts for you",
+        " Roda os testes do desconto",
+        "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+        " npm test -- desconto 2>&1 | tail -20",
+        "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+        " A variable in this command can't be checked before it runs",
+        "",
+        " Do you want to proceed?",
+        " ❯ 1. Yes",
+        "   2. Yes, and don't ask again this session",
+        "   3. No, and tell Claude what to do differently",
+        "",
+        " Esc to cancel · Tab to amend",
     ]
     .into_iter()
     .map(String::from)
@@ -347,10 +430,82 @@ fn conversas_lista_e_conversa() {
         if let Some(cx) = saida.caixa
             && let Some(t) = tarefas.iter().find(|t| t.id == cx.tarefa)
         {
-            caixa.mostrar(ui, cx.rect, &t.agentes, cx.foco, cx.tarefa, true, None);
+            caixa.mostrar(ui, cx.rect, &t.agentes, cx.foco, cx.tarefa, true, Some(crate::voz::Estado::Parado));
         }
     });
     foto(&mut h, "conversas");
+    // O clique direito na lista: parar o agente ou apagar.
+    h.get_by_label("conversa Corrigir desconto do cupom").click_secondary();
+    h.run_steps(3);
+    foto(&mut h, "conversas-menu");
+}
+
+/// A conversa lida da sessão do Claude Code: as mensagens inteiras (sem as
+/// quebras do terminal), com lista, tabela e código, as ferramentas em
+/// grupo e, do terminal, só o andamento de agora.
+#[test]
+fn conversas_da_sessao() {
+    let tarefas = tarefas_ficticias();
+    let no_escopo: HashSet<i64> = [1, 2].into_iter().collect();
+    let m = |tipo: &str, texto: &str, nome: &str, argumento: &str| api::MensagemSessao {
+        tipo: tipo.into(),
+        texto: texto.into(),
+        nome: nome.into(),
+        argumento: argumento.into(),
+        hora: "11:24".into(),
+    };
+    let sessao = vec![
+        m("voce", "O cupom de R$ 50 numa compra de R$ 30 deixa o total negativo. Consegue ver?", "", ""),
+        m("ferramenta", "", "Read", "src/carrinho/desconto.ts"),
+        m("ferramenta", "", "Grep", "aplicarCupom"),
+        m("ferramenta", "", "Bash", "npm test -- desconto"),
+        m(
+            "agente",
+            "Achei. O `aplicarCupom` subtrai o valor do cupom sem limite, então um cupom de R$ 50 numa compra de R$ 30 deixa o total em −20, e o pagamento recusa o pedido.\n\n## O que vou fazer\n\n- limitar o desconto ao subtotal em `aplicarCupom`;\n- cobrir o caso no teste `desconto.test.ts`;\n- avisar na tela quando o cupom sobra.\n\n| Caso | Antes | Depois |\n|---|---|---|\n| cupom R$ 50 em R$ 30 | −20 | 0 |\n| cupom R$ 10 em R$ 30 | 20 | 20 |\n\nPara conferir:\n\n```\nnpm test -- desconto\n```",
+            "",
+            "",
+        ),
+        m("voce", "pode seguir", "", ""),
+        m("ferramenta", "", "Edit", "src/carrinho/desconto.ts"),
+    ];
+    let linhas: Vec<String> = ["✻ Moonwalking… (44s · ↓ 1.2k tokens)"].into_iter().map(String::from).collect();
+    let mut c = conversas::Conversas::de_teste_com_sessao(62, 620, sessao, linhas);
+    let mut caixa = compositor::Compositor::default();
+    let mut h = harness(1600.0, 900.0, move |ui| {
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
+        let area = ui.max_rect().shrink(20.0);
+        let saida = c.mostrar(ui, area, &tarefas, &no_escopo, None, true, caixa.altura(), 0.0, true);
+        if let Some(cx) = saida.caixa
+            && let Some(t) = tarefas.iter().find(|t| t.id == cx.tarefa)
+        {
+            caixa.mostrar(ui, cx.rect, &t.agentes, cx.foco, cx.tarefa, true, Some(crate::voz::Estado::Parado));
+        }
+    });
+    foto(&mut h, "conversas-da-sessao");
+}
+
+/// Um texto longo colado na caixa: ela cresce até 5 linhas (contando as
+/// quebradas pela largura) e depois rola por dentro, sem vazar.
+#[test]
+fn conversas_texto_longo_na_caixa() {
+    let tarefas = tarefas_ficticias();
+    let no_escopo: HashSet<i64> = [1, 2].into_iter().collect();
+    let mut c = conversas::Conversas::de_teste(62, 620, linhas_ficticias(), true);
+    let mut caixa = compositor::Compositor::default();
+    let paragrafo = "O cupom de R$ 50 numa compra de R$ 30 deixa o total negativo e o pagamento recusa o pedido; confira o aplicarCupom, os testes do carrinho e a tela do resumo antes de mexer em qualquer outra coisa.";
+    caixa.citar(&[paragrafo; 6].join("\n"));
+    let mut h = harness(1600.0, 900.0, move |ui| {
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
+        let area = ui.max_rect().shrink(20.0);
+        let saida = c.mostrar(ui, area, &tarefas, &no_escopo, None, true, caixa.altura(), 0.0, true);
+        if let Some(cx) = saida.caixa
+            && let Some(t) = tarefas.iter().find(|t| t.id == cx.tarefa)
+        {
+            caixa.mostrar(ui, cx.rect, &t.agentes, cx.foco, cx.tarefa, true, Some(crate::voz::Estado::Parado));
+        }
+    });
+    h.run_steps(3);
+    foto(&mut h, "conversas-texto-longo");
 }
 
 #[test]
@@ -373,10 +528,15 @@ fn tarefa_arquivos_comeco() {
         entradas: vec![entrada("src", true, 0), entrada("tests", true, 0), entrada("package.json", false, 812), entrada("README.md", false, 1930)],
         mais: false,
     };
-    let mudanca = |caminho: &str, estado: &str, mais: usize, menos: usize| api::Mudanca { caminho: caminho.into(), estado: estado.into(), mais, menos, binario: false };
+    let mudanca =
+        |caminho: &str, estado: &str, mais: usize, menos: usize| api::Mudanca { caminho: caminho.into(), estado: estado.into(), mais, menos, binario: false };
     let mudancas = api::Mudancas {
         base: "main".into(),
-        arquivos: vec![mudanca("src/carrinho/desconto.ts", "M", 4, 1), mudanca("src/carrinho/desconto.test.ts", "M", 18, 0), mudanca("src/telas/Cupom.tsx", "A", 40, 0)],
+        arquivos: vec![
+            mudanca("src/carrinho/desconto.ts", "M", 4, 1),
+            mudanca("src/carrinho/desconto.test.ts", "M", 18, 0),
+            mudanca("src/telas/Cupom.tsx", "A", 40, 0),
+        ],
         mais: false,
     };
     let mut aba = arquivos::AbaArquivos::de_teste(api::Origem::Tarefa(62), raiz, mudancas);

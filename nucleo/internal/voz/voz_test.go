@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -347,5 +348,35 @@ func TestKokoroFixo(t *testing.T) {
 	// O que a tela mostra antes de baixar: uns 104 MB.
 	if g := Novo("/d", Kokoro...); g.Estado().Tamanho != total || total != 104291359 {
 		t.Errorf("total %d", total)
+	}
+}
+
+func init() {
+	// Nos testes, as novas tentativas não esperam.
+	esperasEntreTentativas = []time.Duration{time.Millisecond, time.Millisecond}
+}
+
+// Uma falha de rede na primeira tentativa não derruba o download: a
+// seguinte baixa, e o progresso termina certo.
+func TestFalhaPassageiraTentaDeNovo(t *testing.T) {
+	var pedidos atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if pedidos.Add(1) == 1 {
+			http.Error(w, "ocupado", http.StatusServiceUnavailable)
+			return
+		}
+		w.Write(conteudo)
+	}))
+	t.Cleanup(srv.Close)
+	g := Novo(t.TempDir(), Modelo{Nome: "ggml-teste.bin", URL: srv.URL + "/m.bin", SHA256: hashDe(conteudo), Tamanho: int64(len(conteudo))})
+	g.Cliente = srv.Client()
+	if err := esperar(t, g); err != nil {
+		t.Fatalf("não tentou de novo: %v", err)
+	}
+	if e := g.Estado(); e.Estado != Pronto || e.Baixados != e.Tamanho {
+		t.Fatalf("depois: %+v", e)
+	}
+	if n := pedidos.Load(); n != 2 {
+		t.Errorf("pedidos: %d", n)
 	}
 }

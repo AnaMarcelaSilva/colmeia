@@ -929,7 +929,8 @@ impl Lateral {
     }
 
     fn ramo_do_projeto(&mut self, ui: &mut Ui, projeto: &Projeto, v: &Vista, saida: &mut Saida) {
-        let tarefas: Vec<&Tarefa> = v.tarefas.iter().filter(|t| t.projeto_id == projeto.id).collect();
+        // As conversas soltas não entram na árvore: elas vivem na tela das conversas.
+        let tarefas: Vec<&Tarefa> = v.tarefas.iter().filter(|t| t.projeto_id == projeto.id && !t.conversa).collect();
         let andamento: Vec<&Tarefa> = tarefas.iter().copied().filter(|t| em_andamento(t)).collect();
         let resto = resto_do_projeto(&tarefas);
         let tem_filhos = !andamento.is_empty() || resto.is_some();

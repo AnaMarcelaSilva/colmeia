@@ -190,7 +190,7 @@ func (s *Servidor) contextoDaLinha(ctx context.Context, perfil dados.Perfil, rc 
 	}
 	for _, t := range tarefas {
 		if noRecorte[t.ProjetoID] || (rc.Projeto == 0 && rc.Workspace == 0) {
-			c.Tarefas[t.ID] = linha.TarefaAtual{ID: t.ID, Titulo: t.Titulo, Coluna: t.Coluna, ProjetoID: t.ProjetoID}
+			c.Tarefas[t.ID] = linha.TarefaAtual{ID: t.ID, Titulo: t.Titulo, Coluna: t.Coluna, ProjetoID: t.ProjetoID, Conversa: t.Conversa()}
 		}
 	}
 	for _, sessao := range s.Agentes.Sessoes() {

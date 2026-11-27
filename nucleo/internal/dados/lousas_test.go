@@ -623,7 +623,7 @@ func TestMigracaoDeUmBancoV3(t *testing.T) {
 	defer b2.Fechar()
 	var versao int
 	b2.db.QueryRow(`PRAGMA user_version`).Scan(&versao)
-	if versao != 17 {
+	if versao != 18 {
 		t.Errorf("versão do banco: %d", versao)
 	}
 	a, err := b2.Anexo(ctx, 1)
@@ -707,7 +707,7 @@ func TestMigracaoDaMontagemSua(t *testing.T) {
 	defer b2.Fechar()
 	var versao int
 	b2.db.QueryRow(`PRAGMA user_version`).Scan(&versao)
-	if versao != 17 {
+	if versao != 18 {
 		t.Errorf("versão do banco: %d", versao)
 	}
 	if m, ok, err := b2.MontagemDaTarefa(ctx, tarefa.ID); err != nil || !ok || m.Origem != "simples" || m.Frase != "Regada." {

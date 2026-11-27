@@ -292,7 +292,7 @@ func (s *Servidor) quadroFalado(ctx context.Context, perfil int64) (comandovoz.Q
 		return q, err
 	}
 	for _, t := range tarefas {
-		q.Tarefas = append(q.Tarefas, comandovoz.Tarefa{ID: t.ID, ProjetoID: t.ProjetoID, Titulo: t.Titulo, Coluna: t.Coluna})
+		q.Tarefas = append(q.Tarefas, comandovoz.Tarefa{ID: t.ID, ProjetoID: t.ProjetoID, Titulo: t.Titulo, Coluna: t.Coluna, Conversa: t.Conversa()})
 	}
 	agentes, err := s.Banco.ListarAgentesDoPerfil(ctx, perfil)
 	if err != nil {

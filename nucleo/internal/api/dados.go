@@ -523,16 +523,17 @@ func (s *Servidor) criarTarefa(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Local "copia" tira uma cópia isolada na branch da tarefa: nova (Nova,
-	// a partir de Base) ou uma que já existe.
+	// a partir de Base) ou uma que já existe. Tipo "conversa" é uma conversa
+	// solta, fora do quadro: no Backlog, na pasta do projeto.
 	var pedido struct {
-		Titulo, Branch, Local, Base string
-		Nova                        bool
+		Titulo, Branch, Local, Base, Tipo string
+		Nova                              bool
 	}
 	if err := ler(r, &pedido); err != nil {
 		responderErro(w, err)
 		return
 	}
-	tarefa, err := s.Banco.CriarTarefa(r.Context(), id, pedido.Titulo, pedido.Branch, pedido.Local)
+	tarefa, err := s.Banco.CriarTarefaDoTipo(r.Context(), id, pedido.Titulo, pedido.Branch, pedido.Local, pedido.Tipo)
 	if err != nil {
 		responderErro(w, err)
 		return

@@ -399,7 +399,9 @@ impl AbaArquivos {
         let mut pedido = None;
         for (coluna, f) in [(esquerda, 0), (meio, 1)] {
             painel(ui, coluna);
-            let mut filho = ui.new_child(egui::UiBuilder::new().id_salt(("aba-arquivos", self.origem, f)).max_rect(coluna.shrink(12.0)).layout(egui::Layout::top_down(egui::Align::Min)));
+            let mut filho = ui.new_child(
+                egui::UiBuilder::new().id_salt(("aba-arquivos", self.origem, f)).max_rect(coluna.shrink(12.0)).layout(egui::Layout::top_down(egui::Align::Min)),
+            );
             filho.set_clip_rect(coluna.shrink(2.0));
             let pg = if f == 0 { self.coluna_esquerda(&mut filho, lugares) } else { self.coluna_meio(&mut filho, editor) };
             if pg.is_some() {
@@ -463,7 +465,11 @@ impl AbaArquivos {
         }
         let Some(raiz) = self.arvore.raiz() else { return };
         self.abriu_leia_me = true;
-        let leia_me = raiz.entradas.iter().find(|e| !e.pasta && !e.link && e.nome.to_lowercase().starts_with("readme") && e.nome.to_lowercase().ends_with(".md")).map(|e| e.nome.clone());
+        let leia_me = raiz
+            .entradas
+            .iter()
+            .find(|e| !e.pasta && !e.link && e.nome.to_lowercase().starts_with("readme") && e.nome.to_lowercase().ends_with(".md"))
+            .map(|e| e.nome.clone());
         if let Some(nome) = leia_me {
             self.abrir(ctx, &nome, None, false);
             // Aberto por conta própria, não entra nos "abertos há pouco".
@@ -509,7 +515,11 @@ impl AbaArquivos {
                         let g = tema::cortar(ui.painter(), nome, egui::TextFormat::simple(forte(14.0), p.texto), rect.width() - 30.0, 1, true);
                         ui.painter().galley(pos2(rect.left() + 6.0, rect.center().y - g.size().y / 2.0), g.clone(), p.texto);
                         let c = pos2(rect.left() + 6.0 + g.size().x + 12.0, rect.center().y + 0.5);
-                        ui.painter().add(egui::Shape::convex_polygon(vec![c + vec2(-3.5, -1.5), c + vec2(3.5, -1.5), c + vec2(0.0, 2.5)], p.suave, Stroke::NONE));
+                        ui.painter().add(egui::Shape::convex_polygon(
+                            vec![c + vec2(-3.5, -1.5), c + vec2(3.5, -1.5), c + vec2(0.0, 2.5)],
+                            p.suave,
+                            Stroke::NONE,
+                        ));
                         egui::Popup::menu(&r).show(|ui| {
                             ui.set_min_width(260.0);
                             for l in lugares {
@@ -578,7 +588,11 @@ impl AbaArquivos {
                     self.abrir(&ctx, &primeiro, None, false);
                 }
             }
-            let codigo = tema::chip_alternar(ui, "</>", self.modo_codigo).on_hover_text(if self.modo_codigo { "Voltar à busca pelo nome (Ctrl+P)" } else { "Buscar no código (Ctrl+Shift+F)" });
+            let codigo = tema::chip_alternar(ui, "</>", self.modo_codigo).on_hover_text(if self.modo_codigo {
+                "Voltar à busca pelo nome (Ctrl+P)"
+            } else {
+                "Buscar no código (Ctrl+Shift+F)"
+            });
             if codigo.clicked() {
                 self.modo_codigo = !self.modo_codigo;
                 if self.modo_codigo {
@@ -607,7 +621,11 @@ impl AbaArquivos {
             }
             if matches!(self.achados, Estado::Nada) {
                 ui.add_space(6.0);
-                ui.label(egui::RichText::new("Enter busca. Olha os arquivos de texto da pasta, sem os ignorados pelo git nem os que costumam ter senha.").size(11.5).color(p.suave));
+                ui.label(
+                    egui::RichText::new("Enter busca. Olha os arquivos de texto da pasta, sem os ignorados pelo git nem os que costumam ter senha.")
+                        .size(11.5)
+                        .color(p.suave),
+                );
             }
             return true;
         }
@@ -878,19 +896,27 @@ impl AbaArquivos {
         let mudanca = self.mudadas.get(&caminho).map(|m| m.estado.clone());
         let topo = ui.cursor().top();
         let (faixa, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
-        let mut barra = ui.new_child(egui::UiBuilder::new().id_salt(("aba-arquivo", self.origem)).max_rect(faixa).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        let mut barra =
+            ui.new_child(egui::UiBuilder::new().id_salt(("aba-arquivo", self.origem)).max_rect(faixa).layout(egui::Layout::left_to_right(egui::Align::Center)));
         barra.spacing_mut().item_spacing.x = 6.0;
         let nome = caminho.rsplit('/').next().unwrap_or(&caminho).to_string();
         let icone = gaveta::icone_do_arquivo(&nome);
         let g = barra.painter().layout_no_wrap(nome.clone(), FontId::proportional(13.0), p.texto);
         let largura_aba = (g.size().x + 30.0 + 24.0).min(faixa.width() * 0.6);
         let (aba, r) = barra.allocate_exact_size(vec2(largura_aba, 30.0), Sense::hover());
-        barra.painter().rect(aba, CornerRadius { nw: tema::RAIO_ETIQUETA, ne: tema::RAIO_ETIQUETA, sw: 0, se: 0 }, p.terminal_fundo, Stroke::new(1.0, p.borda), StrokeKind::Inside);
+        barra.painter().rect(
+            aba,
+            CornerRadius { nw: tema::RAIO_ETIQUETA, ne: tema::RAIO_ETIQUETA, sw: 0, se: 0 },
+            p.terminal_fundo,
+            Stroke::new(1.0, p.borda),
+            StrokeKind::Inside,
+        );
         barra.painter().rect_filled(Rect::from_min_size(aba.min + vec2(1.0, 0.0), vec2(aba.width() - 2.0, 2.0)), CornerRadius::ZERO, p.destaque);
         tema::desenhar_icone(barra.painter(), pos2(aba.left() + 14.0, aba.center().y), icone, p.suave);
         texto_cortado(barra.painter(), pos2(aba.left() + 26.0, aba.center().y), &nome, FontId::proportional(13.0), p.texto, aba.width() - 26.0 - 24.0);
         let x = Rect::from_center_size(pos2(aba.right() - 13.0, aba.center().y), vec2(20.0, 20.0));
-        let fechar = barra.interact(x, barra.id().with("fechar-aba"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Fechar (Esc)");
+        let fechar =
+            barra.interact(x, barra.id().with("fechar-aba"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Fechar (Esc)");
         tema::desenhar_icone(barra.painter(), x.center(), tema::Icone::Fechar, if fechar.hovered() { p.texto } else { p.suave });
         let mut dica = caminho.clone();
         if !info.meta.is_empty() {
@@ -934,7 +960,8 @@ impl AbaArquivos {
                     trocar_diff = Some(!self.ver_diff);
                 }
             }
-            if info.markdown && !self.ver_diff
+            if info.markdown
+                && !self.ver_diff
                 && let Some(i) = tema::segmentado(ui, &["Ler", "Código"], usize::from(!info.ler))
             {
                 ler = Some(i == 0);
@@ -1010,8 +1037,11 @@ impl AbaArquivos {
             Some(n) => format!("{n} arquivos"),
             None => String::new(),
         };
-        let acoes: [(&str, &[&str], &str); 3] =
-            [("Buscar arquivo pelo nome", &["Ctrl", "P"], ""), ("Buscar um texto no código", &["Ctrl", "Shift", "F"], ""), ("Ver o que mudou nesta branch", &[], &n_mudou)];
+        let acoes: [(&str, &[&str], &str); 3] = [
+            ("Buscar arquivo pelo nome", &["Ctrl", "P"], ""),
+            ("Buscar um texto no código", &["Ctrl", "Shift", "F"], ""),
+            ("Ver o que mudou nesta branch", &[], &n_mudou),
+        ];
         let mut escolhida = None;
         for (i, (texto, teclas, detalhe)) in acoes.iter().enumerate() {
             let rect = Rect::from_min_size(pos2(x, y), vec2(largura, ACAO));
