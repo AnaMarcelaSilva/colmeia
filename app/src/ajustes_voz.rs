@@ -597,7 +597,7 @@ impl ModeloWhisper {
         ui.label(RichText::new("Modelo de transcrição").size(12.5).color(cores().texto));
         ui.add_space(4.0);
         let tamanho_small = megabytes(self.small.tamanho.max(487_601_967));
-        let opcoes = [format!("Base · {}", megabytes(self.base.tamanho.max(147_951_465))), format!("Small · {tamanho_small}, mais preciso")];
+        let opcoes = [format!("Base · {}", megabytes(self.base.tamanho.max(147_951_465))), format!("Small · {tamanho_small}, acerta mais")];
         let rotulos: Vec<&str> = opcoes.iter().map(String::as_str).collect();
         let atual = usize::from(self.em_uso() == "small");
         if let Some(i) = tema::segmentado(ui, &rotulos, atual)
@@ -627,7 +627,7 @@ impl ModeloWhisper {
                 }
             }
             "pronto" => {
-                suave(ui, "O small acerta mais nomes e frases longas; transcreve em uns segundos a mais.");
+                suave(ui, "O small acerta mais nomes e palavras raras; uma frase de 10 s leva uns 3 s (o base, 1 s).");
                 if tema::botao_secundario(ui, &format!("Apagar o small ({tamanho_small})")).on_hover_text("Libera o espaço; volta ao base.").clicked() {
                     match api::remover_small() {
                         Ok(e) => {

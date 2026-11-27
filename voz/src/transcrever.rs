@@ -35,6 +35,25 @@ fn linhas_de_execucao() -> i32 {
 /// medida está em docs/decisoes/0016.
 pub const FEIXE: u8 = 5;
 
+/// A janela do Whisper: 30 s a 16 kHz. Uma fala mais curta é completada
+/// com silêncio até aqui.
+const JANELA: usize = 30 * 16_000;
+
+/// Quanto do encoder vale para uma fala que não enche a janela: o Whisper
+/// olha 1500 posições para 30 s, e o custo cresce com elas. Com a fala de
+/// 10 s, 640 posições (12 s, a fala com 2 s de folga) transcrevem a mesma
+/// coisa em um terço do tempo (medido em docs/decisoes/0025). Menos de 384
+/// o modelo começa a inventar; a fala de 30 s ou mais fica com o padrão.
+pub fn contexto_de_audio(amostras: usize) -> Option<i32> {
+    if amostras >= JANELA {
+        return None;
+    }
+    let folga = amostras + 2 * 16_000;
+    let posicoes = (folga * 1500).div_ceil(JANELA);
+    let em_64 = posicoes.div_ceil(64) * 64;
+    Some(em_64.clamp(384, 1500) as i32)
+}
+
 impl Transcritor {
     /// Transcreve áudio de 16 kHz em um canal, sempre em português, com o
     /// vocabulário do perfil (`prompt`) como contexto.
@@ -54,7 +73,10 @@ impl Transcritor {
         p.set_n_threads(linhas_de_execucao());
         p.set_no_context(true);
         p.set_no_timestamps(true);
-        p.set_single_segment(audio.len() < 30 * 16_000);
+        p.set_single_segment(audio.len() < JANELA);
+        if let Some(c) = contexto_de_audio(audio.len()) {
+            p.set_audio_ctx(c);
+        }
         p.set_suppress_blank(true);
         p.set_suppress_nst(true);
         p.set_print_special(false);
@@ -109,6 +131,16 @@ mod testes {
     fn modelo_que_nao_existe_tem_mensagem_clara() {
         let Err(e) = carregar(Path::new("/nao/existe/ggml-base.bin")) else { panic!("carregou") };
         assert!(e.contains("Ajustes"), "{e}");
+    }
+
+    #[test]
+    fn contexto_segue_o_tamanho_da_fala() {
+        assert_eq!(contexto_de_audio(3 * 16_000), Some(384));
+        assert_eq!(contexto_de_audio(10 * 16_000), Some(640));
+        assert_eq!(contexto_de_audio(20 * 16_000), Some(1152));
+        assert_eq!(contexto_de_audio(29 * 16_000), Some(1500));
+        assert_eq!(contexto_de_audio(30 * 16_000), None);
+        assert_eq!(contexto_de_audio(90 * 16_000), None);
     }
 
     #[test]
