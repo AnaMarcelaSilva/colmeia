@@ -29,19 +29,21 @@ func TestSimplesSaiDaNota(t *testing.T) {
 	for _, c := range m.Cartoes {
 		titulos = append(titulos, c.Titulo)
 	}
-	// Resumo, o fluxo numerado num cartão só, o item solto, as duas imagens e o Falta por último.
-	quer := []string{"O que mudou", "", "Como funciona", "Como ficou", "Como ficou", "Falta"}
+	// Resumo, o fluxo numerado num cartão só, o item solto e o Falta por
+	// último; as duas imagens mostram o fluxo (o painel, o campo novo) e
+	// entram ligadas a ele, não como cartões.
+	quer := []string{"O que mudou", "", "Como funciona", "Falta"}
 	if strings.Join(titulos, "|") != strings.Join(quer, "|") {
 		t.Fatalf("cartões: %v", titulos)
 	}
 	if !strings.HasPrefix(m.Cartoes[2].Texto, "1. Campo novo") || !strings.Contains(m.Cartoes[2].Texto, "\n4. No painel") {
 		t.Errorf("fluxo: %q", m.Cartoes[2].Texto)
 	}
-	if m.Cartoes[3].Imagem != 41 || m.Cartoes[3].Legenda != "painel-gestao.png" || m.Cartoes[4].Legenda != "O campo novo" {
-		t.Errorf("imagens: %+v %+v", m.Cartoes[3], m.Cartoes[4])
+	if got := m.Cartoes[2].Imagens; len(got) != 2 || got[0] != 41 || got[1] != 40 {
+		t.Errorf("imagens ligadas ao fluxo: %v", got)
 	}
-	if !strings.HasPrefix(m.Cartoes[5].Texto, "Falta decidir") {
-		t.Errorf("falta: %q", m.Cartoes[5].Texto)
+	if !strings.HasPrefix(m.Cartoes[3].Texto, "Falta decidir") {
+		t.Errorf("falta: %q", m.Cartoes[3].Texto)
 	}
 }
 

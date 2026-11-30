@@ -31,6 +31,8 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e as
 
 ### Mudado
 
+- **A imagem entra na seção sozinha:** você não precisa mais ligar cada captura a uma seção da daily ou da sprint. O agente, ao anexar ou capturar, escreve na legenda a mudança que a imagem mostra, com as palavras do item da nota, e o núcleo liga a imagem à seção com essas palavras (sem IA, sem acento, plural e conjugação casando); o que o montador com IA deixa solto é ligado do mesmo jeito. Na montagem simples, a imagem ligada deixa de virar um cartão "Como ficou" por fora. Uma legenda que não diz a mudança (as capturas antigas, "Navegador: endereço") fica solta na galeria, e "Ligar a uma seção" continua para a exceção (docs/decisoes/0026).
+
 - **O ditado transcreve no tamanho da fala:** o Whisper olhava sempre uma janela de 30 s, mesmo numa frase de 5 s. Agora o colmeia-voz diz a ele quanto da janela vale (a fala mais 2 s), e uma frase de 10 s sai em um terço do tempo com o mesmo texto: 0,8 s no base e 3 s no small, que acerta bem mais os nomes e as palavras raras (em Ajustes, Voz, "Modelo de transcrição"). O large-v3-turbo foi medido e ficou de fora: 13 s para 10 s de fala num notebook sem GPU (docs/decisoes/0025).
 
 - **A captura da mudança visual é obrigação do agente:** o formato da nota da daily, o pedido da nota quando a tarefa vai para Revisão ou Concluído e o pedido da daily no terminal deixaram de dizer "anexe uma captura se houver". Agora: se a mudança é visual (tela, botão, layout, mensagem para quem usa), a nota leva a imagem da tela depois da mudança, e o agente tira a captura se ainda não houver (capturar_navegador ou anexar_imagem); sem conseguir abrir a tela, ele diz isso no item Falta; mudança sem tela não leva imagem.

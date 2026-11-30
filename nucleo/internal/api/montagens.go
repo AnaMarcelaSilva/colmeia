@@ -358,6 +358,8 @@ func (s *Servidor) montarComIA(tarefa int64) {
 	if err == nil && tem {
 		montagem.HerdarImagens(&resultado, montada(atual), imagensDaEntrada(e))
 	}
+	// O que o montador deixou solto entra pela legenda.
+	montagem.LigarImagens(&resultado, e.Imagens)
 	s.guardarMontagem(ctx, perfil, resultado, true, true)
 }
 

@@ -10,7 +10,8 @@ import (
 // A montagem simples: sem IA, do que a tarefa já tem. A nota da daily, no
 // formato da reunião, já vem em frase e itens; cada item vira um cartão, os
 // passos numerados viram um cartão só (o fluxo fica junto), o "Falta" vai
-// por último e as imagens mais novas entram com a legenda. Sem nota, a
+// por último, as imagens entram na seção que mostram e as que sobram, as
+// mais novas, entram com a legenda. Sem nota, a
 // coluna leva o que aconteceu, para nunca ficar vazia.
 
 var (
@@ -58,11 +59,24 @@ func Simples(e Entrada) Montagem {
 		}
 		m.Cartoes = append(m.Cartoes, Cartao{Titulo: "Onde está", Texto: cortar(texto, MaxTexto)})
 	}
-	// As imagens mais novas, até o limite, depois do que foi feito.
-	for i, img := range e.Imagens {
-		if i == MaxImagens {
+	// As imagens entram na seção que mostram (pela legenda); as que não
+	// casam com nenhuma, as mais novas até o limite, viram cartão.
+	LigarImagens(&m, e.Imagens)
+	ligadas := map[int64]bool{}
+	for _, c := range m.Cartoes {
+		for _, id := range c.Imagens {
+			ligadas[id] = true
+		}
+	}
+	cartoesDeImagem := 0
+	for _, img := range e.Imagens {
+		if ligadas[img.ID] {
+			continue
+		}
+		if cartoesDeImagem == MaxImagens {
 			break
 		}
+		cartoesDeImagem++
 		legenda := img.Legenda
 		if legenda == "" {
 			legenda = img.Nome

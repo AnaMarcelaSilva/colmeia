@@ -528,7 +528,7 @@ var Ferramentas = []Ferramenta{
 		Descricao: "Anexa à tarefa (e aos slides da daily) uma imagem PNG ou JPEG que está dentro da pasta da tarefa.",
 		Entrada: objeto(map[string]any{
 			"caminho": map[string]any{"type": "string", "description": "Caminho do arquivo, relativo à pasta da tarefa (ou absoluto, de dentro dela)."},
-			"legenda": map[string]any{"type": "string", "description": "Legenda curta (opcional)."},
+			"legenda": map[string]any{"type": "string", "description": "O que a imagem mostra, nas palavras do item da nota que ela ilustra (ex.: 'Filtro por status na lista de pedidos'). É o que leva a imagem à seção certa da reunião."},
 		}, "caminho"),
 		chamar: func(ctx context.Context, n Cliente, args json.RawMessage) ([]any, error) {
 			var a struct {
@@ -569,7 +569,7 @@ var Ferramentas = []Ferramenta{
 		Descricao: "Tira um print do que o navegador da tarefa mostra agora. Por padrão anexa à tarefa (aparece no slide da daily) e devolve a imagem para você ver.",
 		Entrada: objeto(map[string]any{
 			"anexar":  map[string]any{"type": "boolean", "description": "Anexar à tarefa (padrão: sim)."},
-			"legenda": map[string]any{"type": "string", "description": "Legenda curta (opcional)."},
+			"legenda": map[string]any{"type": "string", "description": "O que a captura mostra, nas palavras do item da nota que ela ilustra (ex.: 'Filtro por status na lista de pedidos'). É o que leva a imagem à seção certa da reunião; sem legenda fica só o endereço."},
 		}),
 		chamar: func(ctx context.Context, n Cliente, args json.RawMessage) ([]any, error) {
 			a := struct {
