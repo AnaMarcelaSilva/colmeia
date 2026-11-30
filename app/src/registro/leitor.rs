@@ -449,6 +449,8 @@ impl Registro {
             cima = format!("{cima} · montada com IA");
         } else if s.montagem.as_ref().is_some_and(|m| m.sua()) {
             cima = format!("{cima} · escrita por você");
+        } else if s.montagem.as_ref().is_some_and(|m| m.do_agente()) {
+            cima = format!("{cima} · escrita pelo agente");
         }
         pintor.text(linha.left_center(), egui::Align2::LEFT_CENTER, cima, FontId::proportional(12.5 * e), p.suave);
         if s.apresentada {

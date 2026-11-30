@@ -50,6 +50,10 @@ const (
 	OrigemMontador = "montador"
 	// A editada na tela: nada a troca sozinho, só o remontar pedido pela tela.
 	OrigemSua = "sua"
+	// A escrita pelo agente da tarefa (as seções do jeito dele): o núcleo a
+	// mantém; só o agente escrevendo de novo, o montar pedido por ele ou o
+	// remontar pedido pela tela a trocam.
+	OrigemAgente = "agente"
 )
 
 // Prazo para o montador responder (os testes encurtam).

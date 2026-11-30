@@ -27,13 +27,14 @@ type Montagem struct {
 }
 
 // A origem: 'simples' e 'montador' são automáticas; 'sua' é a editada na
-// tela, que nada troca sozinho (versão 17; a migração está em migrarMontagens).
+// tela e 'agente' a escrita pelo agente da tarefa, que nada troca sozinho
+// (versões 17 e 19; a migração está em migrarMontagens).
 const colunasTabelaMontagens = `
 	tarefa_id INTEGER PRIMARY KEY REFERENCES tarefas(id) ON DELETE CASCADE,
 	topico TEXT NOT NULL,
 	frase TEXT NOT NULL,
 	cartoes TEXT NOT NULL,
-	origem TEXT NOT NULL CHECK (origem IN ('simples', 'montador', 'sua')),
+	origem TEXT NOT NULL CHECK (origem IN ('simples', 'montador', 'sua', 'agente')),
 	base TEXT NOT NULL DEFAULT '',
 	montada_em TEXT NOT NULL
 `
@@ -47,7 +48,7 @@ func (b *Banco) GuardarMontagem(ctx context.Context, m Montagem) (Montagem, erro
 	if m.TarefaID <= 0 || strings.TrimSpace(m.Topico) == "" || len(m.Cartoes) == 0 || !json.Valid(m.Cartoes) {
 		return m, ErrInvalido{"a montagem precisa da tarefa, do tópico e de um cartão"}
 	}
-	if m.Origem != "simples" && m.Origem != "montador" && m.Origem != "sua" {
+	if m.Origem != "simples" && m.Origem != "montador" && m.Origem != "sua" && m.Origem != "agente" {
 		return m, ErrInvalido{"origem da montagem desconhecida"}
 	}
 	cartoes := []byte(m.Cartoes)

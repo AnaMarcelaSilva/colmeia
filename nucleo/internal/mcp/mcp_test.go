@@ -144,7 +144,7 @@ func TestServidorMCP(t *testing.T) {
 	for _, f := range ferramentas {
 		nomes = append(nomes, f.(map[string]any)["name"].(string))
 	}
-	if strings.Join(nomes, ",") != "ler_tarefa,ler_nota,complementar_nota,escrever_nota,mover_tarefa,criar_tarefa,listar_projetos,transferir_tarefa,listar_tarefas,anexar_imagem,abrir_navegador,capturar_navegador,concluir_pedido,ler_lousa,acrescentar_a_lousa,apagar_da_lousa,montar_quadro_da_reuniao,ler_conhecimento,anotar_conhecimento,listar_plays,propor_play,listar_bancos,consultar_banco" {
+	if strings.Join(nomes, ",") != "ler_tarefa,ler_nota,complementar_nota,escrever_nota,mover_tarefa,criar_tarefa,listar_projetos,transferir_tarefa,listar_tarefas,anexar_imagem,abrir_navegador,capturar_navegador,concluir_pedido,ler_lousa,acrescentar_a_lousa,apagar_da_lousa,ler_quadro_da_reuniao,montar_quadro_da_reuniao,escrever_quadro_da_reuniao,ler_conhecimento,anotar_conhecimento,listar_plays,propor_play,listar_bancos,consultar_banco" {
 		t.Errorf("ferramentas: %v", nomes)
 	}
 

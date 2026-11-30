@@ -13,12 +13,13 @@ import (
 	"time"
 
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/formato"
+	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/montagem"
 )
 
 func TestMontagemSegueATarefaEDesenhaALousaDaReuniao(t *testing.T) {
-	esperaSimples, esperaMontador := EsperaSimples, EsperaMontador
-	EsperaSimples, EsperaMontador = 10*time.Millisecond, time.Hour
-	t.Cleanup(func() { EsperaSimples, EsperaMontador = esperaSimples, esperaMontador })
+	esperaSimples, esperaMontador, esperaNota := EsperaSimples, EsperaMontador, EsperaNota
+	EsperaSimples, EsperaMontador, EsperaNota = 10*time.Millisecond, time.Hour, time.Hour
+	t.Cleanup(func() { EsperaSimples, EsperaMontador, EsperaNota = esperaSimples, esperaMontador, esperaNota })
 	claudeQueAnota(t)
 	srv, servidor := servidorComAgentes(t)
 	montarTarefas(t, srv.URL)
@@ -79,15 +80,21 @@ func TestMontagemSegueATarefaEDesenhaALousaDaReuniao(t *testing.T) {
 	lousaID := int64(lousa["lousa"].(map[string]any)["id"].(float64))
 
 	// Mover um cartão o faz seu: remontar não mexe nele, e refaz o resto.
-	var nota map[string]any
-	for _, e := range elementos {
-		if el := e.(map[string]any); el["tipo"] == "nota" && el["titulo"] == "Falta" {
-			nota = el
+	// (A montagem agendada pela nota pode redesenhar a lousa logo depois
+	// de aberta; daí a espera pelo cartão parado.)
+	var r, movida map[string]any
+	esperarAte(t, "mover o cartão", func() bool {
+		_, lousa = pedirComo(t, tokenTela, "GET", fmt.Sprintf("%s/v1/lousas/%d", srv.URL, lousaID), nil)
+		for _, e := range lousa["elementos"].([]any) {
+			if el := e.(map[string]any); el["tipo"] == "nota" && el["titulo"] == "Falta" {
+				movida = el
+			}
 		}
-	}
-	status, r := pedirComo(t, tokenTela, "POST", fmt.Sprintf("%s/v1/lousas/%d/operacoes", srv.URL, lousaID), map[string]any{"operacoes": []map[string]any{
-		{"op": "alterar", "id": nota["id"], "versao": nota["versao"], "campos": map[string]any{"x": 2000}},
-	}})
+		status, r = pedirComo(t, tokenTela, "POST", fmt.Sprintf("%s/v1/lousas/%d/operacoes", srv.URL, lousaID), map[string]any{"operacoes": []map[string]any{
+			{"op": "alterar", "id": movida["id"], "versao": movida["versao"], "campos": map[string]any{"x": 2000}},
+		}})
+		return status != http.StatusConflict
+	})
 	if status != http.StatusOK || r["elementos"].([]any)[0].(map[string]any)["autor"] != "voce" {
 		t.Fatalf("mover o cartão: %d %v", status, r)
 	}
@@ -98,7 +105,7 @@ func TestMontagemSegueATarefaEDesenhaALousaDaReuniao(t *testing.T) {
 	for _, e := range elementos {
 		if el := e.(map[string]any); el["autor"] == "voce" {
 			seu++
-			if el["id"] != nota["id"] || el["x"] != 2000.0 {
+			if el["id"] != movida["id"] || el["x"] != 2000.0 {
 				t.Errorf("o seu cartão mudou: %v", el)
 			}
 		}
@@ -212,9 +219,9 @@ func TestMontagemSegueATarefaEDesenhaALousaDaReuniao(t *testing.T) {
 // resposta e não avisa a tela: cada aviso faria a tela pedir a página de
 // novo, e cada pedido montaria outra vez o que ainda não estava gravado.
 func TestMontagemFeitaPorFaltaNaoAvisaATela(t *testing.T) {
-	esperaSimples, esperaMontador := EsperaSimples, EsperaMontador
-	EsperaSimples, EsperaMontador = time.Hour, time.Hour
-	t.Cleanup(func() { EsperaSimples, EsperaMontador = esperaSimples, esperaMontador })
+	esperaSimples, esperaMontador, esperaNota := EsperaSimples, EsperaMontador, EsperaNota
+	EsperaSimples, EsperaMontador, EsperaNota = time.Hour, time.Hour, time.Hour
+	t.Cleanup(func() { EsperaSimples, EsperaMontador, EsperaNota = esperaSimples, esperaMontador, esperaNota })
 	srv, servidor := servidorComAgentes(t)
 	montarTarefas(t, srv.URL)
 	pedirComo(t, tokenTela, "PATCH", srv.URL+"/v1/tarefas/1", map[string]string{"coluna": "trabalhando"})
@@ -251,9 +258,9 @@ func TestMontagemFeitaPorFaltaNaoAvisaATela(t *testing.T) {
 // mudança da tarefa refaria e o montador passam por ela; só o remontar,
 // pedido pela tela, a troca.
 func TestMontagemSuaSoSaiNoRemontar(t *testing.T) {
-	esperaSimples, esperaMontador := EsperaSimples, EsperaMontador
-	EsperaSimples, EsperaMontador = 10*time.Millisecond, time.Hour
-	t.Cleanup(func() { EsperaSimples, EsperaMontador = esperaSimples, esperaMontador })
+	esperaSimples, esperaMontador, esperaNota := EsperaSimples, EsperaMontador, EsperaNota
+	EsperaSimples, EsperaMontador, EsperaNota = 10*time.Millisecond, time.Hour, time.Hour
+	t.Cleanup(func() { EsperaSimples, EsperaMontador, EsperaNota = esperaSimples, esperaMontador, esperaNota })
 	srv, servidor := servidorComAgentes(t)
 	montarTarefas(t, srv.URL)
 	pedirComo(t, tokenTela, "PATCH", srv.URL+"/v1/tarefas/1", map[string]string{"coluna": "trabalhando"})
@@ -318,9 +325,9 @@ func TestMontagemSuaSoSaiNoRemontar(t *testing.T) {
 }
 
 func TestLigarImagensAoCartaoMantemAOrigem(t *testing.T) {
-	esperaSimples, esperaMontador := EsperaSimples, EsperaMontador
-	EsperaSimples, EsperaMontador = 10*time.Millisecond, time.Hour
-	t.Cleanup(func() { EsperaSimples, EsperaMontador = esperaSimples, esperaMontador })
+	esperaSimples, esperaMontador, esperaNota := EsperaSimples, EsperaMontador, EsperaNota
+	EsperaSimples, EsperaMontador, EsperaNota = 10*time.Millisecond, time.Hour, time.Hour
+	t.Cleanup(func() { EsperaSimples, EsperaMontador, EsperaNota = esperaSimples, esperaMontador, esperaNota })
 	srv, servidor := servidorComAgentes(t)
 	montarTarefas(t, srv.URL)
 	pedirComo(t, tokenTela, "PUT", srv.URL+"/v1/tarefas/1/notas", map[string]string{"tipo": "daily", "periodo": hoje(), "texto": formato.ExemploNotaDaily})
@@ -383,4 +390,78 @@ func TestLigarImagensAoCartaoMantemAOrigem(t *testing.T) {
 	if _, lida := pedirComo(t, tokenTela, "PUT", srv.URL+"/v1/tarefas/1/montagem/imagens", map[string]any{"cartao": texto, "imagens": []int64{}}); lida["cartoes"].([]any)[texto].(map[string]any)["imagens"] != nil {
 		t.Errorf("desligar: %v", lida)
 	}
+}
+
+// O agente da tarefa escreve o quadro da reunião com as seções do jeito
+// dele (origem "agente"): o núcleo o mantém como mantém o seu; o montar
+// pedido pelo agente volta ao quadro feito da nota, na hora, e o responde.
+// E a nota mudando com a tarefa em andamento troca o quadro do montador
+// pelo simples novo, em vez de deixar o velho até a IA voltar.
+func TestAgenteEscreveOQuadroDaReuniao(t *testing.T) {
+	esperaSimples, esperaMontador, esperaNota := EsperaSimples, EsperaMontador, EsperaNota
+	EsperaSimples, EsperaMontador, EsperaNota = 10*time.Millisecond, time.Hour, time.Hour
+	t.Cleanup(func() { EsperaSimples, EsperaMontador, EsperaNota = esperaSimples, esperaMontador, esperaNota })
+	srv, servidor := servidorComAgentes(t)
+	montarTarefas(t, srv.URL)
+	pedirComo(t, tokenTela, "PATCH", srv.URL+"/v1/tarefas/1", map[string]string{"coluna": "trabalhando"})
+	pedirComo(t, tokenTela, "POST", srv.URL+"/v1/tarefas/1/agentes", map[string]string{"ferramenta": "claude", "papel": "dev"})
+	token := lerArquivo(servidor.DirCanal + "/agentes/1.token")
+
+	if status, m := pedirComo(t, token, "GET", srv.URL+"/v1/agente/montagem", nil); status != http.StatusOK || m["origem"] != "simples" {
+		t.Fatalf("ler o quadro: %d %v", status, m)
+	}
+	status, m := pedirComo(t, token, "PUT", srv.URL+"/v1/agente/montagem", map[string]any{
+		"topico": "Pedidos por loja", "frase": "A tela de pedidos já filtra por loja.",
+		"cartoes": []map[string]string{
+			{"titulo": "Filtro por loja", "texto": "- Lista filtra pela loja escolhida.\n- Falta o filtro por data."},
+			{"titulo": "Falta", "texto": "Exportar a lista."},
+		},
+	})
+	cartoes, _ := m["cartoes"].([]any)
+	if status != http.StatusOK || m["origem"] != "agente" || m["topico"] != "Pedidos por loja" || len(cartoes) != 2 {
+		t.Fatalf("escrito pelo agente: %d %v", status, m)
+	}
+	if status, _ := pedirComo(t, token, "PUT", srv.URL+"/v1/agente/montagem", map[string]any{"cartoes": []map[string]string{{"titulo": " "}}}); status != http.StatusBadRequest {
+		t.Fatalf("quadro vazio: %d", status)
+	}
+
+	// A nota muda: a simples e o montador passam pelo quadro do agente.
+	pedirComo(t, tokenTela, "PUT", srv.URL+"/v1/tarefas/1/notas", map[string]string{"tipo": "daily", "periodo": hoje(), "texto": formato.ExemploNotaDaily})
+	if _, err := servidor.montarSimples(1, true, true); err != nil {
+		t.Fatal(err)
+	}
+	servidor.montarComIA(1)
+	time.Sleep(100 * time.Millisecond)
+	if _, lida := pedirComo(t, tokenTela, "GET", srv.URL+"/v1/tarefas/1/montagem", nil); lida["origem"] != "agente" || lida["topico"] != "Pedidos por loja" {
+		t.Fatalf("a montagem automática trocou a do agente: %v", lida)
+	}
+
+	// O montar pedido pelo agente refaz da nota agora e responde o quadro.
+	status, r := pedirComo(t, token, "POST", srv.URL+"/v1/agente/montagem", nil)
+	refeita, _ := r["montagem"].(map[string]any)
+	if status != http.StatusOK || refeita["origem"] != "simples" || refeita["frase"] == "" {
+		t.Fatalf("montar pelo agente: %d %v", status, r)
+	}
+
+	// O quadro do montador fica enquanto nada muda (o agente falso ainda
+	// muda de estado por um instante, daí a espera); a nota mudando com a
+	// tarefa em andamento, o simples novo entra na hora.
+	esperarAte(t, "a do montador ficar sem mudança", func() bool {
+		e, perfil, err := servidor.entradaDaTarefa(t.Context(), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doMontador := montagem.Montagem{TarefaID: 1, Topico: "Do montador", Frase: "Feita pela IA.", Origem: montagem.OrigemMontador, Base: montagem.Base(e),
+			Cartoes: []montagem.Cartao{{Titulo: "Resumo", Texto: "Antes da nota nova."}}}
+		if _, err := servidor.guardarMontagem(t.Context(), perfil, doMontador, false, false); err != nil {
+			t.Fatal(err)
+		}
+		lida, err := servidor.montarSimples(1, false, false)
+		return err == nil && lida.Origem == montagem.OrigemMontador
+	})
+	pedirComo(t, tokenTela, "PUT", srv.URL+"/v1/tarefas/1/notas", map[string]string{"tipo": "daily", "periodo": hoje(), "texto": "A lista de pedidos filtra por loja.\n- Falta o filtro por data."})
+	esperarAte(t, "o simples novo no lugar do montador", func() bool {
+		_, lida := pedirComo(t, tokenTela, "GET", srv.URL+"/v1/tarefas/1/montagem", nil)
+		return lida["origem"] == "simples" && lida["frase"] == "A lista de pedidos filtra por loja."
+	})
 }

@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -572,7 +573,7 @@ func migrar(db *sql.DB) error {
 	}
 	// Versão 17: a montagem editada na tela (origem 'sua' no CHECK).
 	if versao < 17 {
-		if err := migrarMontagens(db); err != nil {
+		if err := migrarMontagens(db, 17); err != nil {
 			return fmt.Errorf("preparando as montagens editadas na tela: %w", err)
 		}
 	}
@@ -582,14 +583,20 @@ func migrar(db *sql.DB) error {
 			return err
 		}
 	}
+	// Versão 19: a montagem escrita pelo agente (origem 'agente' no CHECK).
+	if versao < 19 {
+		if err := migrarMontagens(db, 19); err != nil {
+			return fmt.Errorf("preparando as montagens escritas pelo agente: %w", err)
+		}
+	}
 	return nil
 }
 
-// migrarMontagens leva a tabela montagens à versão 17: a origem 'sua' entra
-// no CHECK. Como em migrarComandos, a tabela é refeita numa transação com as
+// migrarMontagens leva a tabela montagens à `versao` (17: a origem 'sua'
+// entra no CHECK; 19: a 'agente'). Como em migrarComandos, a tabela é refeita numa transação com as
 // chaves estrangeiras desligadas só durante a troca; o que já estava gravado
 // continua.
-func migrarMontagens(db *sql.DB) error {
+func migrarMontagens(db *sql.DB, versao int) error {
 	ctx := context.Background()
 	conn, err := db.Conn(ctx)
 	if err != nil {
@@ -600,9 +607,9 @@ func migrarMontagens(db *sql.DB) error {
 	if err := conn.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'montagens'`).Scan(&definicao); err != nil {
 		return err
 	}
-	if strings.Contains(definicao, "'sua'") {
+	if strings.Contains(definicao, "'agente'") {
 		// Banco novo: a tabela já nasceu assim.
-		_, err := conn.ExecContext(ctx, `PRAGMA user_version = 17`)
+		_, err := conn.ExecContext(ctx, `PRAGMA user_version = `+strconv.Itoa(versao))
 		return err
 	}
 	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
@@ -634,7 +641,7 @@ func migrarMontagens(db *sql.DB) error {
 	if problema {
 		return errors.New("a troca da tabela das montagens quebraria referências")
 	}
-	if _, err := tx.ExecContext(ctx, `PRAGMA user_version = 17`); err != nil {
+	if _, err := tx.ExecContext(ctx, `PRAGMA user_version = `+strconv.Itoa(versao)); err != nil {
 		return err
 	}
 	return tx.Commit()

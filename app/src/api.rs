@@ -693,6 +693,11 @@ impl Montagem {
     pub fn sua(&self) -> bool {
         self.origem == "sua"
     }
+
+    /// A montagem foi escrita pelo agente da tarefa.
+    pub fn do_agente(&self) -> bool {
+        self.origem == "agente"
+    }
 }
 
 /// Refaz a montagem simples agora; com `com_agente`, o montador roda em

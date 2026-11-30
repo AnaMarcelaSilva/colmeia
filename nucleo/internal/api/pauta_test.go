@@ -10,9 +10,9 @@ import (
 // reunião e "Daily apresentada" fecha a de hoje: a próxima começa limpa,
 // sem a tarefa que já concluiu, e com a que ficou aberta.
 func TestPautaOrdemVistoEDailyApresentada(t *testing.T) {
-	esperaSimples, esperaMontador := EsperaSimples, EsperaMontador
-	EsperaSimples, EsperaMontador = time.Hour, time.Hour
-	t.Cleanup(func() { EsperaSimples, EsperaMontador = esperaSimples, esperaMontador })
+	esperaSimples, esperaMontador, esperaNota := EsperaSimples, EsperaMontador, EsperaNota
+	EsperaSimples, EsperaMontador, EsperaNota = time.Hour, time.Hour, time.Hour
+	t.Cleanup(func() { EsperaSimples, EsperaMontador, EsperaNota = esperaSimples, esperaMontador, esperaNota })
 	srv, _ := servidorComAgentes(t)
 	montarTarefas(t, srv.URL)
 	pedirComo(t, tokenTela, "PATCH", srv.URL+"/v1/tarefas/1", map[string]string{"coluna": "trabalhando"})

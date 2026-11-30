@@ -34,6 +34,9 @@ var (
 	// EsperaMontador é o tempo quieto antes de pedir a montagem com IA (os
 	// testes encurtam).
 	EsperaMontador = 3 * time.Minute
+	// EsperaNota é o tempo quieto depois de a nota mudar: a nota é o que a
+	// reunião mostra, então a IA vem logo, só juntando gravações seguidas.
+	EsperaNota = 10 * time.Second
 	// AnexosDaMontagem: só as imagens destes últimos dias entram.
 	AnexosDaMontagem = 14
 )
@@ -89,7 +92,13 @@ func (m *montagens) rodar(trabalho func()) {
 // mostra de uma tarefa agenda a montagem dela.
 func (s *Servidor) aoGravarParaMontagem(e dados.Evento) {
 	switch e.Tipo {
-	case "nota.atualizada", "anexo.adicionado", "anexo.removido", "tarefa.atualizada", "tarefa.transferida",
+	case "nota.atualizada":
+		// A nota é o que a reunião mostra: a montagem sai logo, com a
+		// tarefa em andamento ou não, sem o tempo quieto de sempre.
+		if e.Escopo.Tarefa != 0 {
+			s.agendarMontagemEm(e.Escopo.Perfil, e.Escopo.Tarefa, EsperaNota)
+		}
+	case "anexo.adicionado", "anexo.removido", "tarefa.atualizada", "tarefa.transferida",
 		"tarefa.virou_tarefa", "lousa.agente", "agente.terminou", "pedido.respondido":
 		if e.Escopo.Tarefa != 0 {
 			s.agendarMontagem(e.Escopo.Perfil, e.Escopo.Tarefa, false)
@@ -107,6 +116,15 @@ var errConversaNaReuniao = dados.ErrInvalido{Motivo: "uma conversa solta não va
 // agendarMontagem marca a tarefa: a simples sai logo, a com IA depois do
 // tempo quieto (ou já, com `agora`).
 func (s *Servidor) agendarMontagem(perfil, tarefa int64, agora bool) {
+	espera := EsperaMontador
+	if agora {
+		espera = 0
+	}
+	s.agendarMontagemEm(perfil, tarefa, espera)
+}
+
+// agendarMontagemEm agenda a simples logo e a com IA depois de `espera`.
+func (s *Servidor) agendarMontagemEm(perfil, tarefa int64, espera time.Duration) {
 	m := &s.montagens
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -118,10 +136,6 @@ func (s *Servidor) agendarMontagem(perfil, tarefa int64, agora bool) {
 		t.Stop()
 	}
 	m.simples[tarefa] = time.AfterFunc(EsperaSimples, func() { m.rodar(func() { s.montarSimples(tarefa, true, true) }) })
-	espera := EsperaMontador
-	if agora {
-		espera = 0
-	}
 	if t, ok := m.montador[tarefa]; ok {
 		t.Stop()
 	}
@@ -262,23 +276,27 @@ func (s *Servidor) montarSimples(tarefa int64, redesenhar, avisar bool) (montage
 		return montagem.Montagem{}, err
 	}
 	m := montagem.Simples(e)
-	// A sua fica: só o remontar a troca.
-	if atual, ok, err := s.Banco.MontagemDaTarefa(ctx, tarefa); err == nil && ok && atual.Origem == montagem.OrigemSua {
+	// A sua e a do agente ficam: só o remontar as troca.
+	atual, tem, err := s.Banco.MontagemDaTarefa(ctx, tarefa)
+	if err == nil && tem && guardadaPorAlguem(atual.Origem) {
 		return montada(atual), nil
 	}
-	// Uma montagem do montador fica até ele montar de novo (ela é melhor e
-	// o montador já está agendado): a simples só a troca com o montador
-	// desligado no perfil.
-	atual, tem, err := s.Banco.MontagemDaTarefa(ctx, tarefa)
-	if err == nil && tem && atual.Origem == montagem.OrigemMontador {
-		if p, err := s.Banco.Perfil(ctx, perfil); err == nil && (p.Montador || atual.Base == m.Base) {
-			return montada(atual), nil
-		}
+	// A do montador fica enquanto nada mudou. Quando a tarefa muda, a
+	// simples entra na hora (a reunião nunca mostra o quadro velho) e o
+	// montador, já agendado, a refina em seguida.
+	if err == nil && tem && atual.Origem == montagem.OrigemMontador && atual.Base == m.Base {
+		return montada(atual), nil
 	}
 	if err == nil && tem {
 		montagem.HerdarImagens(&m, montada(atual), imagensDaEntrada(e))
 	}
 	return s.guardarMontagem(ctx, perfil, m, redesenhar, avisar)
+}
+
+// guardadaPorAlguem: a montagem escrita na tela ou pelo agente da tarefa,
+// que o núcleo não troca sozinho.
+func guardadaPorAlguem(origem string) bool {
+	return origem == montagem.OrigemSua || origem == montagem.OrigemAgente
 }
 
 func (s *Servidor) guardarMontagem(ctx context.Context, perfil int64, m montagem.Montagem, redesenhar, avisar bool) (montagem.Montagem, error) {
@@ -320,7 +338,7 @@ func (s *Servidor) montarComIA(tarefa int64) {
 		return
 	}
 	base := montagem.Base(e)
-	if atual, ok, err := s.Banco.MontagemDaTarefa(ctx, tarefa); err == nil && ok && (atual.Origem == montagem.OrigemSua || atual.Origem == montagem.OrigemMontador && atual.Base == base) {
+	if atual, ok, err := s.Banco.MontagemDaTarefa(ctx, tarefa); err == nil && ok && (guardadaPorAlguem(atual.Origem) || atual.Origem == montagem.OrigemMontador && atual.Base == base) {
 		return
 	}
 	m := &s.montagens
@@ -350,9 +368,9 @@ func (s *Servidor) montarComIA(tarefa int64) {
 		log.Printf("tarefa %d: o montador não serviu, fica a montagem simples: %v", tarefa, err)
 		return
 	}
-	// Você pode ter editado a montagem enquanto o montador pensava.
+	// Você ou o agente podem ter escrito a montagem enquanto o montador pensava.
 	atual, tem, err := s.Banco.MontagemDaTarefa(ctx, tarefa)
-	if err == nil && tem && atual.Origem == montagem.OrigemSua {
+	if err == nil && tem && guardadaPorAlguem(atual.Origem) {
 		return
 	}
 	if err == nil && tem {
@@ -546,7 +564,8 @@ func (s *Servidor) lerMontagem(w http.ResponseWriter, r *http.Request) {
 
 // remontar refaz a montagem simples agora e responde com ela; com
 // `com_agente`, o montador roda em seguida (a tela recebe montagem.mudou).
-// É o único caminho que troca a montagem editada na tela.
+// É o único caminho, com o pedido do agente, que troca a montagem escrita
+// na tela ou pelo agente.
 func (s *Servidor) remontar(w http.ResponseWriter, r *http.Request) {
 	id, err := idDaRota(r)
 	if err != nil {
@@ -562,18 +581,26 @@ func (s *Servidor) remontar(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	_, perfil, err := s.entradaDaTarefa(r.Context(), id)
+	m, err := s.remontarAgora(r.Context(), id, pedido.ComAgente)
 	if err != nil {
 		responderErro(w, err)
 		return
 	}
-	e, _, _ := s.entradaDaTarefa(r.Context(), id)
-	m, err := s.guardarMontagem(r.Context(), perfil, montagem.Simples(e), true, true)
+	responderJSON(w, m)
+}
+
+// remontarAgora refaz e guarda a montagem simples da tarefa, troque o que
+// trocar, e com `comAgente` põe o montador para rodar já.
+func (s *Servidor) remontarAgora(ctx context.Context, id int64, comAgente bool) (montagem.Montagem, error) {
+	e, perfil, err := s.entradaDaTarefa(ctx, id)
 	if err != nil {
-		responderErro(w, err)
-		return
+		return montagem.Montagem{}, err
 	}
-	if pedido.ComAgente {
+	m, err := s.guardarMontagem(ctx, perfil, montagem.Simples(e), true, true)
+	if err != nil {
+		return m, err
+	}
+	if comAgente {
 		s.montagens.mu.Lock()
 		s.montagens.perfil[id] = perfil
 		if t, ok := s.montagens.montador[id]; ok {
@@ -582,7 +609,7 @@ func (s *Servidor) remontar(w http.ResponseWriter, r *http.Request) {
 		s.montagens.montador[id] = time.AfterFunc(0, func() { s.montagens.rodar(func() { s.montarComIA(id) }) })
 		s.montagens.mu.Unlock()
 	}
-	responderJSON(w, m)
+	return m, nil
 }
 
 // Limites da montagem editada na tela.
@@ -591,39 +618,51 @@ const (
 	maxCartoesSua = 30
 )
 
+// pedidoDeMontagem é a montagem escrita por você na tela ou pelo agente.
+type pedidoDeMontagem struct {
+	Topico  string            `json:"topico"`
+	Frase   string            `json:"frase"`
+	Cartoes []montagem.Cartao `json:"cartoes"`
+}
+
 // editarMontagem: PUT /v1/tarefas/{id}/montagem, a montagem escrita por você
-// na tela. Tópico vazio usa o título da tarefa; cartões sem título, sem
-// texto e sem imagem saem; precisa de um cartão ou de uma frase. Grava com
-// origem "sua", que nada troca sozinho, e responde a montagem gravada.
+// na tela. Grava com origem "sua", que nada troca sozinho, e responde a
+// montagem gravada.
 func (s *Servidor) editarMontagem(w http.ResponseWriter, r *http.Request) {
 	id, err := idDaRota(r)
 	if err != nil {
 		responderErro(w, err)
 		return
 	}
-	var pedido struct {
-		Topico  string            `json:"topico"`
-		Frase   string            `json:"frase"`
-		Cartoes []montagem.Cartao `json:"cartoes"`
-	}
+	var pedido pedidoDeMontagem
 	if err := ler(r, &pedido); err != nil {
 		responderErro(w, err)
 		return
 	}
-	e, perfil, err := s.entradaDaTarefa(r.Context(), id)
+	m, err := s.guardarMontagemEscrita(r.Context(), id, pedido, montagem.OrigemSua)
 	if err != nil {
 		responderErro(w, err)
 		return
 	}
+	responderJSON(w, m)
+}
+
+// guardarMontagemEscrita confere e grava a montagem escrita (na tela ou
+// pelo agente). Tópico vazio usa o título da tarefa; cartões sem título,
+// sem texto e sem imagem saem; precisa de um cartão ou de uma frase.
+func (s *Servidor) guardarMontagemEscrita(ctx context.Context, id int64, pedido pedidoDeMontagem, origem string) (montagem.Montagem, error) {
+	e, perfil, err := s.entradaDaTarefa(ctx, id)
+	if err != nil {
+		return montagem.Montagem{}, err
+	}
 	m := montagem.Montagem{TarefaID: id, Topico: strings.TrimSpace(pedido.Topico), Frase: strings.TrimSpace(pedido.Frase),
-		Cartoes: []montagem.Cartao{}, Origem: montagem.OrigemSua, Base: montagem.Base(e)}
+		Cartoes: []montagem.Cartao{}, Origem: origem, Base: montagem.Base(e)}
 	if m.Topico == "" {
 		m.Topico = strings.TrimSpace(e.Titulo)
 	}
 	grande := func(texto string) bool { return utf8.RuneCountInString(texto) > maxTextoSua }
 	if grande(m.Topico) || grande(m.Frase) {
-		responderErro(w, dados.ErrInvalido{Motivo: "o tópico e a frase vão até " + strconv.Itoa(maxTextoSua) + " caracteres"})
-		return
+		return m, dados.ErrInvalido{Motivo: "o tópico e a frase vão até " + strconv.Itoa(maxTextoSua) + " caracteres"}
 	}
 	for _, c := range pedido.Cartoes {
 		c.Titulo, c.Texto, c.Legenda = strings.TrimSpace(c.Titulo), strings.TrimSpace(c.Texto), strings.TrimSpace(c.Legenda)
@@ -631,35 +670,29 @@ func (s *Servidor) editarMontagem(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if grande(c.Titulo) || grande(c.Texto) || grande(c.Legenda) {
-			responderErro(w, dados.ErrInvalido{Motivo: "o texto de um cartão vai até " + strconv.Itoa(maxTextoSua) + " caracteres"})
-			return
+			return m, dados.ErrInvalido{Motivo: "o texto de um cartão vai até " + strconv.Itoa(maxTextoSua) + " caracteres"}
 		}
-		if c.Imagem != 0 && !s.imagemDaTarefa(r.Context(), 0, perfil, c.Imagem) {
-			responderErro(w, dados.ErrInvalido{Motivo: "a imagem de um cartão não é um anexo deste perfil"})
-			return
+		if c.Imagem != 0 && !s.imagemDaTarefa(ctx, 0, perfil, c.Imagem) {
+			return m, dados.ErrInvalido{Motivo: "a imagem de um cartão não é um anexo deste perfil"}
 		}
-		lista, motivo := montagem.ConferirImagens(c, func(a int64) bool { return s.imagemDaTarefa(r.Context(), id, perfil, a) })
+		lista, motivo := montagem.ConferirImagens(c, func(a int64) bool { return s.imagemDaTarefa(ctx, id, perfil, a) })
 		if motivo != "" {
-			responderErro(w, dados.ErrInvalido{Motivo: motivo})
-			return
+			return m, dados.ErrInvalido{Motivo: motivo}
 		}
 		c.Imagens = lista
 		m.Cartoes = append(m.Cartoes, c)
 	}
 	switch {
 	case len(m.Cartoes) == 0 && m.Frase == "":
-		responderErro(w, dados.ErrInvalido{Motivo: "a montagem precisa de uma frase ou de um cartão"})
-		return
+		return m, dados.ErrInvalido{Motivo: "a montagem precisa de uma frase ou de um cartão"}
 	case len(m.Cartoes) > maxCartoesSua:
-		responderErro(w, dados.ErrInvalido{Motivo: "a montagem vai até " + strconv.Itoa(maxCartoesSua) + " cartões"})
-		return
+		return m, dados.ErrInvalido{Motivo: "a montagem vai até " + strconv.Itoa(maxCartoesSua) + " cartões"}
 	}
-	m, err = s.guardarMontagem(r.Context(), perfil, m, true, true)
-	if err != nil {
-		responderErro(w, err)
-		return
+	// O que o agente deixou solto entra pela legenda.
+	if origem == montagem.OrigemAgente {
+		montagem.LigarImagens(&m, e.Imagens)
 	}
-	responderJSON(w, m)
+	return s.guardarMontagem(ctx, perfil, m, true, true)
 }
 
 // imagemDaTarefa diz se o anexo é uma imagem do perfil, não removida e,
@@ -792,8 +825,43 @@ func (s *Servidor) abrirLousaDaSprint(w http.ResponseWriter, r *http.Request) {
 	s.abrirLousaDaReuniao(w, r, dados.DonoLousa{SprintID: id})
 }
 
-// agenteMontar: POST /v1/agente/montagem, a pedido do agente da tarefa.
+// agenteMontar: POST /v1/agente/montagem, a pedido do agente da tarefa:
+// a simples entra na hora, troque o que trocar, e vai na resposta; o
+// montador com IA roda em seguida, se o perfil o quer.
 func (s *Servidor) agenteMontar(w http.ResponseWriter, r *http.Request, q quemAgente) {
-	s.agendarMontagem(q.perfil, q.tarefa.ID, true)
-	responderJSON(w, map[string]any{"tarefa": q.tarefa.ID, "montando": true})
+	m, err := s.remontarAgora(r.Context(), q.tarefa.ID, true)
+	if err != nil {
+		responderErro(w, err)
+		return
+	}
+	p, err := s.Banco.Perfil(r.Context(), q.perfil)
+	responderJSON(w, map[string]any{"tarefa": q.tarefa.ID, "montando": err == nil && p.Montador, "montagem": m})
+}
+
+// agenteLerMontagem: GET /v1/agente/montagem, o quadro da reunião da tarefa
+// do token, como está.
+func (s *Servidor) agenteLerMontagem(w http.ResponseWriter, r *http.Request, q quemAgente) {
+	m, err := s.montagemDaTarefa(r.Context(), q.tarefa.ID)
+	if err != nil {
+		responderErro(w, err)
+		return
+	}
+	responderJSON(w, m)
+}
+
+// agenteEscreverMontagem: PUT /v1/agente/montagem, o quadro da reunião
+// escrito pelo agente da tarefa, com as seções do jeito dele. Fica com
+// origem "agente": o núcleo não o troca sozinho.
+func (s *Servidor) agenteEscreverMontagem(w http.ResponseWriter, r *http.Request, q quemAgente) {
+	var pedido pedidoDeMontagem
+	if err := ler(r, &pedido); err != nil {
+		responderErro(w, err)
+		return
+	}
+	m, err := s.guardarMontagemEscrita(r.Context(), q.tarefa.ID, pedido, montagem.OrigemAgente)
+	if err != nil {
+		responderErro(w, err)
+		return
+	}
+	responderJSON(w, m)
 }

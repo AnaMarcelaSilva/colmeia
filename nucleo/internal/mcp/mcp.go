@@ -77,6 +77,8 @@ const (
 		"Quando um pedido da daily chegar no terminal, responda pela nota (complementar_nota com o número do pedido), " +
 		"anexe as capturas e só então chame concluir_pedido: é ele que avisa o usuário. Seja breve: a nota aparece num slide. " +
 		formato.AoTerminar +
+		"O quadro da reunião (o slide e a coluna desta tarefa na lousa da daily e da sprint) é feito pelo núcleo a partir da nota, a cada mudança dela, também com a tarefa em andamento: " +
+		"ler_quadro_da_reuniao mostra como está, montar_quadro_da_reuniao refaz agora, e escrever_quadro_da_reuniao grava as seções e subtarefas do seu jeito. " +
 		"Para olhar dados de um banco do usuário, use listar_bancos e consultar_banco: só SELECT, uma instrução por vez, e o usuário aprova cada consulta na tela (pode demorar). " +
 		"Se o usuário pedir para concluir a tarefa ou mandá-la para revisão, use mover_tarefa; nunca por conta própria. " +
 		"Quando aprender algo que valha para as próximas tarefas do projeto, proponha com anotar_conhecimento. " +
@@ -296,6 +298,35 @@ func pedirJSON(ctx context.Context, n Cliente, metodo, caminho string, corpo any
 		return nil, fmt.Errorf("o núcleo respondeu %d", status)
 	}
 	return r, nil
+}
+
+// quadroComoTexto mostra a montagem da reunião ao agente: tópico, frase e
+// as seções com o texto e as imagens ligadas.
+func quadroComoTexto(m map[string]any) string {
+	if m == nil {
+		return "(sem quadro)"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Tópico: %v\nFrase: %v\nOrigem: %v\n", m["topico"], m["frase"], m["origem"])
+	cartoes, _ := m["cartoes"].([]any)
+	for i, c := range cartoes {
+		c, _ := c.(map[string]any)
+		if c == nil {
+			continue
+		}
+		if id, ok := c["imagem"].(float64); ok && id != 0 {
+			fmt.Fprintf(&b, "\n%d. [imagem %d] %v\n", i+1, int64(id), c["legenda"])
+			continue
+		}
+		fmt.Fprintf(&b, "\n%d. %v\n", i+1, c["titulo"])
+		if t, _ := c["texto"].(string); t != "" {
+			b.WriteString(t + "\n")
+		}
+		if ids, _ := c["imagens"].([]any); len(ids) > 0 {
+			fmt.Fprintf(&b, "(imagens: %v)\n", ids)
+		}
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 func comoTexto(r map[string]any) []any {
@@ -696,20 +727,87 @@ var Ferramentas = []Ferramenta{
 		},
 	},
 	{
-		Nome: "montar_quadro_da_reuniao", Titulo: "Montar o quadro da reunião",
-		Descricao: "Refaz agora a montagem desta tarefa para a reunião: o tópico e a frase do slide e os cartões da coluna dela na lousa da daily e da sprint, " +
-			"a partir da nota, dos anexos e do que aconteceu. O núcleo já monta sozinho a cada mudança; use quando o usuário pedir para atualizar o quadro da reunião " +
-			"ou logo depois de gravar a nota, se ele quer a reunião em dia. O desenho é do núcleo; o conteúdo sai da nota, então escreva a nota bem antes.",
+		Nome: "ler_quadro_da_reuniao", Titulo: "Ler o quadro da reunião",
+		Descricao: "Lê como está o quadro da reunião desta tarefa: o tópico e a frase do slide e as seções (cartões) da coluna dela na lousa da daily e da sprint. " +
+			"Use para conferir o que o usuário vai ver na reunião depois de gravar a nota ou de montar o quadro.",
 		Entrada: objeto(map[string]any{}),
 		chamar: func(ctx context.Context, n Cliente, args json.RawMessage) ([]any, error) {
 			var a struct{}
 			if err := argumentos(args, &a); err != nil {
 				return nil, err
 			}
-			if _, err := pedirJSON(ctx, n, "POST", "/v1/agente/montagem", a); err != nil {
+			r, err := pedirJSON(ctx, n, "GET", "/v1/agente/montagem", nil)
+			if err != nil {
 				return nil, err
 			}
-			return []any{texto("Montagem pedida: o quadro da reunião desta tarefa é refeito em instantes.")}, nil
+			return []any{texto(quadroComoTexto(r))}, nil
+		},
+	},
+	{
+		Nome: "montar_quadro_da_reuniao", Titulo: "Montar o quadro da reunião",
+		Descricao: "Refaz agora, a partir da nota, o quadro da reunião desta tarefa (o tópico e a frase do slide e as seções da coluna dela na lousa da daily e da sprint), " +
+			"com a tarefa em andamento ou não, e responde como ficou. Troca qualquer quadro anterior, inclusive o que você escreveu com escrever_quadro_da_reuniao. " +
+			"O núcleo já refaz sozinho a cada mudança da nota; use quando o usuário pedir para atualizar o quadro ou para conferir. " +
+			"Se o perfil tem o montador com IA, ele refina o quadro em seguida (leva cerca de um minuto). O conteúdo sai da nota, então escreva a nota bem antes.",
+		Entrada: objeto(map[string]any{}),
+		chamar: func(ctx context.Context, n Cliente, args json.RawMessage) ([]any, error) {
+			var a struct{}
+			if err := argumentos(args, &a); err != nil {
+				return nil, err
+			}
+			r, err := pedirJSON(ctx, n, "POST", "/v1/agente/montagem", a)
+			if err != nil {
+				return nil, err
+			}
+			m, _ := r["montagem"].(map[string]any)
+			fim := ""
+			if r["montando"] == true {
+				fim = "\n\nO montador com IA refina este quadro em seguida (cerca de um minuto)."
+			}
+			return []any{texto("Quadro da reunião refeito da nota:\n\n" + quadroComoTexto(m) + fim)}, nil
+		},
+	},
+	{
+		Nome: "escrever_quadro_da_reuniao", Titulo: "Escrever o quadro da reunião",
+		Descricao: "Escreve você mesmo o quadro da reunião desta tarefa, com as seções que quiser: o tópico e a frase do slide e os cartões da coluna dela na lousa da daily e da sprint. " +
+			"Cada cartão é uma seção (título e texto); dentro do texto, as subtarefas ou passos vão um por linha, começando com - ou 1. " +
+			"Um cartão pode ligar as imagens que mostram o que ele diz (os ids das respostas de anexar_imagem e capturar_navegador), ou ser só uma imagem com legenda. " +
+			"Siga o estilo da nota da daily: substantivo do que foi feito, nada de arquivo, função, commit ou comando; o último cartão é o Falta, quando falta algo. " +
+			"O núcleo mantém o quadro que você escreveu (não o refaz da nota nem com IA): mantenha-o em dia enquanto a tarefa anda, escrevendo de novo a cada mudança; " +
+			"montar_quadro_da_reuniao ou o Remontar na tela voltam ao quadro feito da nota. Até 30 cartões.",
+		Entrada: objeto(map[string]any{
+			"topico": map[string]any{"type": "string", "maxLength": 4000, "description": "O nome da coisa, de duas a quatro palavras. Vazio usa o título da tarefa."},
+			"frase":  map[string]any{"type": "string", "maxLength": 4000, "description": "Uma frase para quem não é técnico dizendo o que passou a valer (em andamento: o que já vale e o que está sendo feito)."},
+			"cartoes": map[string]any{"type": "array", "maxItems": 30, "description": "As seções, na ordem da coluna.",
+				"items": objeto(map[string]any{
+					"titulo":  map[string]any{"type": "string", "maxLength": 4000, "description": "O título da seção."},
+					"texto":   map[string]any{"type": "string", "maxLength": 4000, "description": "O texto; subtarefas e passos um por linha (- ou 1.)."},
+					"imagens": map[string]any{"type": "array", "maxItems": 6, "items": map[string]any{"type": "integer"}, "description": "Ids de anexos desta tarefa que mostram o que a seção diz."},
+					"imagem":  map[string]any{"type": "integer", "description": "Para um cartão só de imagem: o id do anexo (sem título nem imagens ligadas)."},
+					"legenda": map[string]any{"type": "string", "maxLength": 4000, "description": "A legenda do cartão só de imagem."},
+				}),
+			},
+		}, "cartoes"),
+		chamar: func(ctx context.Context, n Cliente, args json.RawMessage) ([]any, error) {
+			var a struct {
+				Topico  string `json:"topico"`
+				Frase   string `json:"frase"`
+				Cartoes []struct {
+					Titulo  string  `json:"titulo"`
+					Texto   string  `json:"texto"`
+					Imagens []int64 `json:"imagens"`
+					Imagem  int64   `json:"imagem"`
+					Legenda string  `json:"legenda"`
+				} `json:"cartoes"`
+			}
+			if err := argumentos(args, &a); err != nil {
+				return nil, err
+			}
+			r, err := pedirJSON(ctx, n, "PUT", "/v1/agente/montagem", a)
+			if err != nil {
+				return nil, err
+			}
+			return []any{texto("Quadro da reunião gravado:\n\n" + quadroComoTexto(r) + "\n\nO núcleo mantém este quadro; escreva de novo quando a tarefa mudar.")}, nil
 		},
 	},
 	{

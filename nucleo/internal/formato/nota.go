@@ -41,7 +41,8 @@ const NotaDaily = "A nota da daily é o que o usuário lê na reunião, num slid
 	"Se ainda não há captura dessa tela, tire você antes de concluir: abra a tela e use capturar_navegador (página no navegador da tarefa) ou capture o app e anexe com anexar_imagem. " +
 	"Na legenda da imagem, escreva a mudança que ela mostra com as mesmas palavras do item da nota (Filtro por status na lista de pedidos): é a legenda que leva a imagem para a seção certa da reunião, sem o usuário ligar à mão. " +
 	"Se não der para abrir a tela (falta ambiente, login ou aparelho), diga isso no item Falta. Mudança sem tela (API, banco, regra interna) não leva imagem. Nunca de terminal, código, log, teste ou diff. " +
-	"Não escreva na lousa da tarefa ao concluir, a não ser que o usuário peça um desenho; a lousa da reunião é montada pelo núcleo a partir da nota."
+	"Não escreva na lousa da tarefa ao concluir, a não ser que o usuário peça um desenho; a lousa da reunião é montada pelo núcleo a partir da nota, a cada vez que ela muda, também com a tarefa em andamento " +
+	"(ler_quadro_da_reuniao mostra como ficou; escrever_quadro_da_reuniao grava as seções do seu jeito)."
 
 // ExemploNotaDaily é uma nota no formato, com um projeto fictício.
 const ExemploNotaDaily = "A gestão web de cada loja passa a abrir pelo endereço certo a partir do painel.\n" +
