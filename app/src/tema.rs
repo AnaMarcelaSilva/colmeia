@@ -105,7 +105,7 @@ pub const ESCURO: Paleta = Paleta {
     alerta: rgb(0xf1b65f),
     erro: rgb(0xf4707c),
     concluido: rgb(0x72b7f5),
-    favo: Color32::from_rgba_premultiplied(11, 11, 11, 11),
+    favo: Color32::from_rgba_premultiplied(24, 24, 24, 24),
     luz: rgba(0xffffff, 10),
     gradiente: [rgb(0x17122a), rgb(0x0c0c0e), rgb(0x0a0a0b)],
     brilho: rgba(0xae8ff7, 40),
@@ -138,7 +138,7 @@ pub const CLARO: Paleta = Paleta {
     alerta: rgb(0x8f5600),
     erro: rgb(0xc22f45),
     concluido: rgb(0x1f5fb0),
-    favo: Color32::from_rgba_premultiplied(0, 0, 0, 11),
+    favo: Color32::from_rgba_premultiplied(0, 0, 0, 22),
     luz: rgba(0xffffff, 230),
     gradiente: [rgb(0xe6e0f7), rgb(0xececef), rgb(0xededf0)],
     brilho: rgba(0x6a43d4, 26),
@@ -171,7 +171,7 @@ pub const LEITURA: Paleta = Paleta {
     alerta: rgb(0x7a5c00),
     erro: rgb(0xad3429),
     concluido: rgb(0x2f5c8a),
-    favo: Color32::from_rgba_premultiplied(0, 0, 0, 12),
+    favo: Color32::from_rgba_premultiplied(0, 0, 0, 22),
     luz: rgba(0xffffff, 179),
     gradiente: [rgb(0xe6d6cf), rgb(0xebe0cc), rgb(0xefe6d3)],
     brilho: rgba(0x7a4486, 26),
@@ -190,23 +190,23 @@ pub const LEITURA: Paleta = Paleta {
 /// cores de estado apagadas, para uma tela que não chama atenção.
 #[rustfmt::skip]
 pub const FOSCO: Paleta = Paleta {
-    fundo: rgb(0x212126),
-    janela: rgb(0x19191d),
-    trilho: rgb(0x1c1c21),
-    superficie: rgb(0x27272d),
-    superficie_alta: rgb(0x2e2e35),
+    fundo: rgb(0x1a1a1f),
+    janela: rgb(0x131316),
+    trilho: rgb(0x16161a),
+    superficie: rgb(0x25252b),
+    superficie_alta: rgb(0x2d2d34),
     realce: rgb(0x37373f),
-    borda: rgb(0x3b3b44),
-    texto: rgb(0xdbd9d2),
-    suave: rgb(0xa6a49c),
+    borda: rgb(0x40404a),
+    texto: rgb(0xe2e0da),
+    suave: rgb(0xaaa8a1),
     destaque: rgb(0xab9ad9),
     ok: rgb(0x93c29b),
     alerta: rgb(0xd8b277),
     erro: rgb(0xdc8e95),
     concluido: rgb(0x8fb9e6),
-    favo: Color32::from_rgba_premultiplied(12, 12, 12, 12),
+    favo: Color32::from_rgba_premultiplied(18, 18, 18, 18),
     luz: rgba(0xffffff, 10),
-    gradiente: [rgb(0x25212f), rgb(0x1b1b20), rgb(0x19191d)],
+    gradiente: [rgb(0x221e2c), rgb(0x151518), rgb(0x131316)],
     brilho: rgba(0xab9ad9, 36),
     sombra: rgba(0x000000, 80),
     marca: MARCA_ESCURO,
@@ -584,22 +584,35 @@ pub fn abas(ui: &mut egui::Ui, abas: &[Aba], escolhida: usize, ate_x: f32) -> Op
             28.0 + 16.0 + 7.0 + n.size().x + c.as_ref().map_or(0.0, |c| 7.0 + c.size().x.max(6.0) + 12.0) + if a.ponto.is_some() { 9.0 } else { 0.0 }
         })
         .collect();
-    let (rect, _) = ui.allocate_exact_size(vec2(larguras.iter().sum(), 40.0), Sense::hover());
-    let pintor = ui.painter();
-    pintor.line_segment([pos2(rect.left(), rect.bottom() - 0.5), pos2(ate_x.max(rect.right()), rect.bottom() - 0.5)], Stroke::new(1.0, p.borda));
+    // Um seletor só: a caixa com todas as abas e a pílula da escolhida, que
+    // desliza de uma para outra. `ate_x` ficou da linha antiga de baixo.
+    let _ = ate_x;
+    let (fora, _) = ui.allocate_exact_size(vec2(larguras.iter().sum::<f32>() + 6.0, 40.0), Sense::hover());
+    let caixa = Rect::from_min_size(pos2(fora.left(), fora.center().y - 18.0), vec2(fora.width(), 36.0));
+    ui.painter().rect(caixa, CornerRadius::same(RAIO_CONTROLE + 2), p.superficie, Stroke::new(1.0, misturar(p.borda, p.superficie, 0.3)), egui::StrokeKind::Inside);
+    let rect = caixa.shrink(3.0);
     let id = ui.id().with(("abas", abas[0].nome));
+    let partes: Vec<Rect> = larguras
+        .iter()
+        .scan(rect.left(), |x, l| {
+            let r = Rect::from_min_size(pos2(*x, rect.top()), vec2(*l, rect.height()));
+            *x += l;
+            Some(r)
+        })
+        .collect();
+    if let Some(alvo) = partes.get(escolhida) {
+        let esquerda = ui.ctx().animate_value_with_time(id.with("esquerda"), alvo.left() - rect.left(), 0.22);
+        let largura = ui.ctx().animate_value_with_time(id.with("largura"), alvo.width(), 0.22);
+        let pilula = Rect::from_min_size(pos2(rect.left() + esquerda, rect.top()), vec2(largura, rect.height()));
+        ui.painter().rect_filled(pilula, CornerRadius::same(RAIO_CONTROLE), p.realce);
+    }
     let mut clicada = None;
-    let mut x = rect.left();
-    let mut partes = Vec::with_capacity(abas.len());
-    for (i, ((aba, (nome, numero)), largura)) in abas.iter().zip(medidas).zip(&larguras).enumerate() {
-        let parte = Rect::from_min_size(pos2(x, rect.top()), vec2(*largura, rect.height()));
-        partes.push(parte);
-        x += largura;
+    for (i, ((aba, (nome, numero)), parte)) in abas.iter().zip(medidas).zip(partes.iter().copied()).enumerate() {
         let resposta = ui.interact(parte, id.with(i), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         let ativa = i == escolhida;
         let cor = cor_animada(ui, resposta.id.with("cor"), ativa || resposta.hovered(), p.suave, p.texto);
         let cor_icone = if ativa { p.destaque } else { cor };
-        let meio = parte.center().y - 1.0;
+        let meio = parte.center().y;
         let mut cx = parte.left() + 14.0;
         desenhar_icone(ui.painter(), pos2(cx + 8.0, meio), aba.icone, cor_icone);
         cx += 16.0 + 7.0;
@@ -623,13 +636,6 @@ pub fn abas(ui: &mut egui::Ui, abas: &[Aba], escolhida: usize, ate_x: f32) -> Op
         if resposta.clicked() && !ativa {
             clicada = Some(i);
         }
-    }
-    // O sublinhado vai da aba anterior à nova, pela posição e pela largura.
-    if let Some(alvo) = partes.get(escolhida) {
-        let esquerda = ui.ctx().animate_value_with_time(id.with("esquerda"), alvo.left() - rect.left(), 0.22);
-        let largura = ui.ctx().animate_value_with_time(id.with("largura"), alvo.width(), 0.22);
-        let traco = Rect::from_min_size(pos2(rect.left() + esquerda + 14.0, rect.bottom() - 2.0), vec2(largura - 28.0, 2.0));
-        ui.painter().rect_filled(traco, CornerRadius::same(1), p.destaque);
     }
     clicada
 }
@@ -2053,9 +2059,9 @@ pub fn aviso(ctx: &egui::Context, ancora: Pos2, tipo: TipoAviso, texto: &str, ac
         egui::Frame::new()
             .fill(p.superficie_alta)
             .stroke(borda)
-            .corner_radius(CornerRadius::same(RAIO_SUPERFICIE))
-            .inner_margin(egui::Margin::symmetric(16, 10))
-            .shadow(sombra(6, 18))
+            .corner_radius(CornerRadius::same(RAIO_CARTAO))
+            .inner_margin(egui::Margin::symmetric(14, 10))
+            .shadow(sombra(12, 32))
             .show(ui, |ui| {
                 ui.set_max_width(560.0);
                 ui.horizontal(|ui| {
@@ -2068,9 +2074,14 @@ pub fn aviso(ctx: &egui::Context, ancora: Pos2, tipo: TipoAviso, texto: &str, ac
                         ui.painter().circle_filled(r.center(), 3.5, cor);
                     }
                     ui.label(RichText::new(texto).color(p.texto).size(13.5));
+                    // A ação é um link na cor de destaque: o aviso fica leve.
                     if let Some(a) = acao {
                         ui.add_space(12.0);
-                        if botao_secundario(ui, a).clicked() {
+                        let r = ui.add(egui::Label::new(RichText::new(a).color(p.destaque).strong().size(13.5)).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if r.hovered() {
+                            ui.painter().hline(r.rect.x_range(), r.rect.bottom(), Stroke::new(1.0, p.destaque));
+                        }
+                        if r.clicked() {
                             clicou = CliqueAviso::Acao;
                         }
                     }

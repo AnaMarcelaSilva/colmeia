@@ -302,17 +302,17 @@ pub fn mostrar(ui: &mut egui::Ui, estado: &mut Quadro, tarefas: &mut Vec<Tarefa>
             mais_antigas = antes - visiveis.len();
         }
 
-        let (icone, cor, vazia) = jeito(coluna);
+        let (_, cor, vazia) = jeito(coluna);
         // "Aguardando você" com cartões vem em âmbar: é o que pede você.
         let espera = coluna == Coluna::AguardandoVoce && !visiveis.is_empty();
-        // Colunas translúcidas: o favo do fundo aparece por trás, bem de leve.
-        let translucida = Color32::from_rgba_unmultiplied(p.superficie.r(), p.superficie.g(), p.superficie.b(), 190);
+        // Colunas sólidas: o favo fica só atrás delas, sem misturar com os cartões.
+        let translucida = p.superficie;
         let (tinta, borda) = if recebendo {
             (p.destaque.gamma_multiply(0.12), Stroke::new(1.5, p.destaque))
         } else if espera {
             (p.alerta.gamma_multiply(0.08), Stroke::new(1.0, p.alerta.gamma_multiply(0.4)))
         } else {
-            (Color32::TRANSPARENT, Stroke::NONE)
+            (Color32::TRANSPARENT, Stroke::new(1.0, tema::misturar(p.borda, p.superficie, 0.35)))
         };
         let pintor = ui.painter();
         if !recebendo {
@@ -320,15 +320,13 @@ pub fn mostrar(ui: &mut egui::Ui, estado: &mut Quadro, tarefas: &mut Vec<Tarefa>
         }
         pintor.rect(caixa, RAIO_SUPERFICIE, tinta, borda, StrokeKind::Inside);
 
-        // Cabeçalho: ícone, nome, "hoje" no Concluído e a contagem.
+        // Cabeçalho: o ponto da cor da coluna, o nome, "hoje" no Concluído e a contagem.
         let meio = caixa.top() + 23.0;
-        let x = caixa.left() + 10.0;
-        let selo = Rect::from_min_size(pos2(x, meio - 11.0), vec2(22.0, 22.0));
-        pintor.rect_filled(selo, CornerRadius::same(7), cor.gamma_multiply(0.15));
-        tema::desenhar_icone(pintor, selo.center(), icone, cor);
+        let x = caixa.left() + 14.0;
+        pintor.circle_filled(pos2(x + 4.0, meio), 4.0, cor);
         let cor_nome = if espera { p.alerta } else { p.texto };
-        let largura_nome = linha_cortada(pintor, pos2(x + 29.0, meio - 9.0), coluna.nome(), forte(13.5), cor_nome, largura - 29.0 - 10.0 - 34.0);
-        let mut fim_nome = x + 29.0 + largura_nome;
+        let largura_nome = linha_cortada(pintor, pos2(x + 16.0, meio - 9.0), coluna.nome(), forte(13.5), cor_nome, largura - 16.0 - 14.0 - 34.0);
+        let mut fim_nome = x + 16.0 + largura_nome;
         if coluna == Coluna::Concluido {
             let hoje = pintor.layout_no_wrap("hoje".into(), FontId::proportional(11.5), p.suave);
             fim_nome += 6.0;

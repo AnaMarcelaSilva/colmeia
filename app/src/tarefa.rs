@@ -638,31 +638,44 @@ impl Colmeia {
         let tem_claude = !self.demo && self.opcoes_de_agente().iter().any(|o| o.id == "claude");
         let pode = self.pode_mudar();
         let (mut novo, mut retomar) = (false, false);
-        ui.vertical_centered(|ui| {
-            ui.add_space(ui.available_height() * 0.2);
-            ui.allocate_ui(vec2(520.0, 0.0), |ui| {
-                tema::moldura_janela().show(ui, |ui| {
-                    ui.set_width(472.0);
-                    let texto = if self.demo {
-                        "Na demonstração, os agentes são terminais de teste.".to_string()
-                    } else {
-                        format!("Para falar com o Claude, adicione um agente: o terminal dele abre aqui, em {pasta}, com a caixa de mensagem embaixo. Se você já conversava com o Claude Code nessa pasta, dá para continuar a mesma conversa.")
-                    };
-                    tema::cabecalho(ui, "Esta tarefa ainda não tem agentes", &texto);
-                    if self.demo {
-                        return;
-                    }
-                    ui.add_space(18.0);
-                    ui.horizontal(|ui| {
-                        novo = tema::botao_principal(ui, "Adicionar agente", pode).clicked();
-                        if tem_claude {
-                            ui.add_space(8.0);
-                            retomar = tema::botao_secundario_com(ui, "Retomar conversa do Claude Code", pode).clicked();
-                        }
-                    });
-                });
+        // No meio da área do terminal: o ícone, o título, a frase curta, a
+        // pasta onde o agente vai trabalhar e os dois botões.
+        let p = tema::cores();
+        let area = ui.available_rect_before_wrap();
+        ui.painter().rect(area, egui::CornerRadius::same(tema::RAIO_CARTAO), p.superficie, egui::Stroke::new(1.0, p.borda), egui::StrokeKind::Inside);
+        let alto = if self.demo { 150.0 } else { 250.0 };
+        let caixa = egui::Rect::from_center_size(area.center(), vec2(460.0_f32.min(area.width() - 32.0), alto));
+        let mut filho = ui.new_child(egui::UiBuilder::new().max_rect(caixa).layout(egui::Layout::top_down(egui::Align::Center)));
+        let ui = &mut filho;
+        let (selo, _) = ui.allocate_exact_size(vec2(48.0, 48.0), egui::Sense::hover());
+        ui.painter().rect_filled(selo, egui::CornerRadius::same(tema::RAIO_CARTAO), p.destaque.gamma_multiply(0.14));
+        tema::desenhar_icone(ui.painter(), selo.center(), tema::Icone::Terminal, p.destaque);
+        ui.add_space(12.0);
+        ui.label(egui::RichText::new("Nenhum agente nesta tarefa").font(tema::forte(17.0)).color(p.texto));
+        ui.add_space(6.0);
+        if self.demo {
+            ui.label(egui::RichText::new("Na demonstração, os agentes são terminais de teste.").size(13.0).color(p.suave));
+        } else {
+            ui.label(egui::RichText::new("O terminal do agente abre aqui, com a caixa de mensagem embaixo. Ele trabalha na pasta:").size(13.0).color(p.suave));
+            ui.add_space(8.0);
+            egui::Frame::new()
+                .fill(p.fundo)
+                .stroke(egui::Stroke::new(1.0, p.borda))
+                .corner_radius(egui::CornerRadius::same(tema::RAIO_ETIQUETA))
+                .inner_margin(egui::Margin::symmetric(10, 4))
+                .show(ui, |ui| ui.label(egui::RichText::new(pasta).monospace().size(12.0).color(p.suave)));
+            ui.add_space(16.0);
+            let largura = if tem_claude { 340.0 } else { 150.0 };
+            ui.allocate_ui_with_layout(vec2(largura, 32.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                novo = tema::botao_principal(ui, "+ Adicionar agente", pode).clicked();
+                if tem_claude {
+                    ui.add_space(8.0);
+                    retomar = tema::botao_secundario_com(ui, "Retomar uma conversa", pode)
+                        .on_hover_text("Continua uma conversa que você já teve com o Claude Code nessa pasta")
+                        .clicked();
+                }
             });
-        });
+        }
         if novo || retomar {
             self.adicionar_agente(id, retomar);
         }
