@@ -39,6 +39,7 @@ mod tarefa;
 mod teclas;
 mod tema;
 mod terminal;
+mod visao;
 mod visivel;
 mod voz;
 
@@ -103,6 +104,8 @@ impl Escopo {
 
 enum Tela {
     Entrada(Box<entrada::Entrada>),
+    /// A Visão geral do workspace: a home.
+    Visao,
     Quadro,
     /// As tarefas em lista e a conversa com o agente da escolhida.
     Conversas,
@@ -1156,14 +1159,19 @@ impl Colmeia {
             Escopo::Perfil => false,
         };
         self.tela = match pagina {
+            lateral::Pagina::Visao => Tela::Visao,
             lateral::Pagina::Quadro => Tela::Quadro,
             lateral::Pagina::Historico => Tela::Registro(registro::Aba::Historico),
             lateral::Pagina::Daily => Tela::Registro(registro::Aba::Daily),
             lateral::Pagina::Sprint => Tela::Registro(registro::Aba::Sprint),
         };
         self.abelha.resumo_aberto = false;
-        if !dentro {
+        // A Visão geral é sempre do workspace inteiro.
+        let destino = if pagina == lateral::Pagina::Visao { self.escopo != Escopo::Workspace(ws) } else { !dentro };
+        if destino {
+            let tela = std::mem::replace(&mut self.tela, Tela::Quadro);
             self.mudar_escopo(Escopo::Workspace(ws));
+            self.tela = tela;
         }
     }
 
@@ -1503,6 +1511,22 @@ impl Colmeia {
 
     fn topo(&mut self, ui: &mut egui::Ui, agora: f64, resumo: quadro::Resumo) {
         let p = cores();
+        // A Visão geral tem o próprio cabeçalho; as páginas do workspace
+        // ganham o título grande, com o caminho embaixo.
+        if matches!(self.tela, Tela::Visao) {
+            return;
+        }
+        let titulo = match self.tela {
+            Tela::Quadro => Some("Quadro"),
+            Tela::Conversas => Some("Conversas"),
+            Tela::Registro(registro::Aba::Historico) => Some("Histórico"),
+            Tela::Registro(registro::Aba::Daily) => Some("Daily"),
+            Tela::Registro(registro::Aba::Sprint) => Some("Sprint"),
+            _ => None,
+        };
+        if let Some(titulo) = titulo.filter(|_| !self.demo) {
+            ui.label(texto_forte(titulo, 24.0).color(p.texto));
+        }
         // O caminho é clicável: o perfil e o workspace (e o projeto, dentro
         // de uma tarefa) fecham a tela atual e abrem o quadro deles.
         let mut ir: Option<Escopo> = None;
@@ -2304,6 +2328,7 @@ impl Colmeia {
             Tela::Registro(registro::Aba::Historico) => lateral::Lugar::Historico,
             Tela::Registro(registro::Aba::Daily) => lateral::Lugar::Daily,
             Tela::Registro(registro::Aba::Sprint) => lateral::Lugar::Sprint,
+            Tela::Visao => lateral::Lugar::Visao,
             Tela::Quadro | Tela::Entrada(_) => lateral::Lugar::Quadro,
         };
         let vista = lateral::Vista {
@@ -3645,6 +3670,7 @@ impl eframe::App for Colmeia {
         let mut acoes_lousa = None;
         let mut acoes_banco = Vec::new();
         let mut acoes_conversas = Vec::new();
+        let mut acoes_visao = Vec::new();
         egui::CentralPanel::default().frame(egui::Frame::new().inner_margin(egui::Margin { left: 20, right: 20 + m, top: 6, bottom: 16 + m })).show(ui, |ui| {
             if !matches!(self.tela, Tela::Tarefa { .. }) {
                 self.tarefa_na_tela = None;
@@ -3714,6 +3740,27 @@ impl eframe::App for Colmeia {
                             self.registro.mostrar(ui, aba, perfil, self.escopo.recorte(), &self.modelo.projetos, &self.modelo.tarefas, &self.modelo.frases);
                     }
                 }
+                Tela::Visao => {
+                    let onde = match self.escopo {
+                        Escopo::Perfil => "todos os projetos".to_string(),
+                        _ => self
+                            .modelo
+                            .projetos
+                            .iter()
+                            .find(|p| no_escopo.contains(&p.id))
+                            .map(|p| if self.escopo.projeto().is_some() { p.nome.clone() } else { p.workspace.clone() })
+                            .unwrap_or_default(),
+                    };
+                    let hoje = sistema::hoje();
+                    let vista = visao::Vista {
+                        tarefas: self.modelo.tarefas.iter().filter(|t| no_escopo.contains(&t.projeto_id) && !t.conversa).collect(),
+                        onde: &onde,
+                        hoje: &hoje,
+                        rodando,
+                        pode_criar: self.pode_criar(),
+                    };
+                    acoes_visao = visao::mostrar(ui, &vista);
+                }
                 Tela::Tarefa { id, foco } => self.painel_tarefa(ui, id, foco, agora),
                 Tela::Lousa(ws) => {
                     // A lousa ocupa o cartão abaixo do topo, sem as margens; 6 px
@@ -3771,6 +3818,16 @@ impl eframe::App for Colmeia {
                 Tela::Entrada(_) => {}
             }
         });
+        for acao in acoes_visao {
+            match acao {
+                visao::Acao::AbrirTarefa(id) => self.abrir_tarefa(id, None),
+                visao::Acao::Quadro => self.tela = Tela::Quadro,
+                visao::Acao::Conversas => self.tela = Tela::Conversas,
+                visao::Acao::Daily => self.tela = Tela::Registro(registro::Aba::Daily),
+                visao::Acao::NovaTarefa => self.nova_tarefa(Coluna::Backlog),
+                visao::Acao::NovaConversa => self.nova_conversa(),
+            }
+        }
         let mut respostas = Vec::new();
         for acao in acoes_conversas {
             match acao {

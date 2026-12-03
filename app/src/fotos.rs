@@ -570,3 +570,22 @@ fn tarefa_arquivos_comeco() {
     });
     foto(&mut h, "tarefa-arquivos-comeco");
 }
+
+/// A Visão geral do workspace: os números, o que espera você, o que roda, o quadro resumido.
+#[test]
+fn visao_geral() {
+    let tarefas = tarefas_ficticias();
+    let mut h = harness(1200.0, 800.0, move |ui| {
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
+        let mut filho = ui.new_child(egui::UiBuilder::new().max_rect(ui.max_rect().shrink(20.0)));
+        let vista = crate::visao::Vista {
+            tarefas: tarefas.iter().filter(|t| !t.conversa).collect(),
+            onde: "Clientes",
+            hoje: "2026-12-03",
+            rodando: true,
+            pode_criar: true,
+        };
+        crate::visao::mostrar(&mut filho, &vista);
+    });
+    foto(&mut h, "visao-geral");
+}

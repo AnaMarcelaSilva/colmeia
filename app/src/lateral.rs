@@ -45,11 +45,12 @@ const X_NOME: f32 = 40.0;
 /// O espaço entre um projeto e o seguinte.
 const ENTRE_PROJETOS: f32 = 6.0;
 /// O bloco da abelha com o uso, no pé do painel.
-const ALTURA_USO: f32 = 92.0;
+const ALTURA_USO: f32 = 140.0;
 
 /// O que está na tela, para marcar o item escolhido.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Lugar {
+    Visao,
     Quadro,
     Tarefa {
         id: i64,
@@ -74,6 +75,7 @@ pub enum Lugar {
 /// rotinas e os arquivos têm ação própria).
 #[derive(Clone, Copy, PartialEq)]
 pub enum Pagina {
+    Visao,
     Quadro,
     Historico,
     Daily,
@@ -653,7 +655,7 @@ impl Lateral {
         if v.com_abelha {
             bloco_do_uso(&mut ui, uso, abelha, &self.uso, v, saida);
         } else {
-            barras_de_uso(&ui, Rect::from_min_max(pos2(uso.left() + 10.0, uso.bottom() - 30.0), uso.max - vec2(10.0, 8.0)), &self.uso);
+            barras_de_uso(&ui, Rect::from_min_max(pos2(uso.left() + 12.0, uso.bottom() - 72.0), uso.max - vec2(12.0, 8.0)), &self.uso);
         }
     }
 
@@ -776,6 +778,9 @@ impl Lateral {
         if !v.demo && grupo.id != 0 {
             let no_workspace = v.escopo != Escopo::Perfil;
             let espera = abelha::esperando(v.tarefas.iter().filter(|t| grupo.projetos.iter().any(|p| p.id == t.projeto_id)));
+            if item(ui, "Visão geral", Some(Icone::Casa), v.lugar == Lugar::Visao).clicked() {
+                saida.acoes.push(Acao::Pagina(Pagina::Visao, grupo.id));
+            }
             let paginas = [
                 (Pagina::Quadro, "Quadro", Icone::Grade, v.lugar == Lugar::Quadro && no_workspace, espera),
                 (Pagina::Historico, "Histórico", Icone::Relogio, v.lugar == Lugar::Historico, 0),
@@ -1019,7 +1024,7 @@ fn workspace_em_foco(v: &Vista) -> Option<i64> {
     match v.lugar {
         Lugar::Tarefa { id, .. } => v.tarefas.iter().find(|t| t.id == id).and_then(|t| do_projeto(t.projeto_id)),
         Lugar::Lousa(ws) | Lugar::Conhecimento(ws) | Lugar::Rotinas(ws) | Lugar::Arquivos(ws) => Some(ws),
-        Lugar::Quadro | Lugar::Banco | Lugar::Conversas(_) | Lugar::Historico | Lugar::Daily | Lugar::Sprint => match v.escopo {
+        Lugar::Visao | Lugar::Quadro | Lugar::Banco | Lugar::Conversas(_) | Lugar::Historico | Lugar::Daily | Lugar::Sprint => match v.escopo {
             Escopo::Workspace(w) => Some(w),
             Escopo::Projeto(p) => do_projeto(p),
             Escopo::Perfil => None,
@@ -1612,18 +1617,16 @@ fn bolinha_do_agente(pintor: &egui::Painter, centro: egui::Pos2, agente: &Agente
 /// três barras do uso.
 fn bloco_do_uso(ui: &mut Ui, rect: Rect, abelha: &mut Abelha, uso: &Uso, v: &Vista, saida: &mut Saida) {
     let p = cores();
-    let pintor = ui.painter();
-    // Sem caixa dentro do painel: um fio separa o pé da árvore.
-    pintor.hline((rect.left() + 4.0)..=(rect.right() - 4.0), rect.top() - 4.0, Stroke::new(1.0, p.borda));
-
-    let linha = Rect::from_min_size(rect.min + vec2(4.0, 4.0), vec2(rect.width() - 8.0, 48.0));
-    let em_cima = ui.rect_contains_pointer(linha) || abelha.resumo_aberto;
+    // Um cartão no pé do painel: a abelha, o estado e o uso em três linhas.
+    let em_cima = ui.rect_contains_pointer(rect) || abelha.resumo_aberto;
     let t = tema::transicao(ui, Id::new("abelha-painel-fundo"), em_cima);
-    if t > 0.0 {
-        ui.painter().rect_filled(linha, CornerRadius::same(11), p.realce.gamma_multiply(t));
-    }
-    let caixa = Rect::from_min_size(pos2(linha.left() + 4.0, linha.top() + 4.0), vec2(40.0, 40.0));
-    let resposta = abelha.mostrar(ui, linha, caixa, Id::new("abelha-painel"), v.agora);
+    let fundo = p.superficie_alta.lerp_to_gamma(p.realce, t * 0.5);
+    ui.painter().rect(rect, CornerRadius::same(tema::RAIO_CARTAO), fundo, Stroke::new(1.0, p.borda), egui::StrokeKind::Inside);
+
+    let linha = Rect::from_min_size(rect.min + vec2(12.0, 12.0), vec2(rect.width() - 24.0, 44.0));
+    let caixa = Rect::from_min_size(linha.min, vec2(44.0, 44.0));
+    ui.painter().rect_filled(caixa, CornerRadius::same(tema::RAIO_CONTROLE), p.alerta.gamma_multiply(0.1));
+    let resposta = abelha.mostrar(ui, linha, caixa.shrink(2.0), Id::new("abelha-painel"), v.agora);
     if resposta.clicked() {
         saida.acoes.push(Acao::Abelha);
     }
@@ -1631,39 +1634,37 @@ fn bloco_do_uso(ui: &mut Ui, rect: Rect, abelha: &mut Abelha, uso: &Uso, v: &Vis
         saida.acoes.push(Acao::ResumoDaAbelha);
     }
     saida.abelha = Some(linha);
-    let x = caixa.right() + 8.0;
-    let largura = linha.right() - 8.0 - x;
+    let x = caixa.right() + 12.0;
+    let largura = linha.right() - x;
     let titulo = format!("{} · {}", abelha.nome, abelha.nome_do_estado());
-    let estado = tema::cortar(ui.painter(), &titulo, egui::TextFormat::simple(tema::forte(12.5), p.texto), largura, 1, false);
-    let resumo = tema::cortar(ui.painter(), v.linha, egui::TextFormat::simple(FontId::proportional(11.0), p.suave), largura, 1, false);
-    let y = linha.center().y - (estado.size().y + resumo.size().y) / 2.0;
+    let estado = tema::cortar(ui.painter(), &titulo, egui::TextFormat::simple(tema::forte(13.0), p.texto), largura, 1, false);
+    let resumo = tema::cortar(ui.painter(), v.linha, egui::TextFormat::simple(FontId::proportional(11.5), p.suave), largura, 1, false);
+    let y = linha.center().y - (estado.size().y + 2.0 + resumo.size().y) / 2.0;
     ui.painter().galley(pos2(x, y), estado.clone(), p.texto);
-    ui.painter().galley(pos2(x, y + estado.size().y), resumo, p.suave);
+    ui.painter().galley(pos2(x, y + estado.size().y + 2.0), resumo, p.suave);
 
-    barras_de_uso(ui, Rect::from_min_max(pos2(rect.left() + 10.0, linha.bottom() + 8.0), rect.max - vec2(10.0, 10.0)), uso);
+    barras_de_uso(ui, Rect::from_min_max(pos2(rect.left() + 12.0, linha.bottom() + 12.0), rect.max - vec2(12.0, 12.0)), uso);
 }
 
-/// As três barras finas numa linha: contexto, 5 h e semana. Sem dados, o
-/// trilho fica vazio, o número vira "—" e a dica diz que não há dados.
+/// O uso em três linhas: o nome, a barra e o número. Sem dados, a barra fica
+/// vazia, o número vira "—" e a dica diz por quê.
 fn barras_de_uso(ui: &Ui, rect: Rect, uso: &Uso) {
     let p = cores();
-    let vao = 10.0;
-    let largura = (rect.width() - 2.0 * vao) / 3.0;
+    let alto = rect.height() / 3.0;
     for (i, (rotulo, medida, cor)) in
         [("Contexto", &uso.contexto, p.destaque), ("5 h", &uso.cinco_horas, p.ok), ("Semana", &uso.semana, p.alerta)].into_iter().enumerate()
     {
-        let coluna = Rect::from_min_size(pos2(rect.left() + i as f32 * (largura + vao), rect.top()), vec2(largura, rect.height()));
+        let linha = Rect::from_min_size(pos2(rect.left(), rect.top() + i as f32 * alto), vec2(rect.width(), alto));
         let pintor = ui.painter();
-        let fonte = FontId::proportional(10.5);
-        let g = pintor.layout_no_wrap(rotulo.to_string(), fonte, p.suave);
-        pintor.galley(coluna.left_top(), g, p.suave);
+        let y = linha.center().y;
+        pintor.text(pos2(linha.left(), y), egui::Align2::LEFT_CENTER, rotulo, FontId::proportional(11.5), p.suave);
         let (valor, cor_valor) = match medida {
             Some(m) => (format!("{:.0}%", m.fracao.clamp(0.0, 1.0) * 100.0), p.texto),
             None => ("—".to_string(), p.suave),
         };
-        pintor.text(coluna.right_top(), egui::Align2::RIGHT_TOP, valor, tema::forte(10.5), cor_valor);
-        let trilho = Rect::from_min_size(pos2(coluna.left(), coluna.bottom() - 4.0), vec2(coluna.width(), 4.0));
-        pintor.rect_filled(trilho, CornerRadius::same(2), if medida.is_some() { p.realce } else { p.realce.gamma_multiply(0.6) });
+        pintor.text(pos2(linha.right(), y), egui::Align2::RIGHT_CENTER, valor, tema::forte(11.5), cor_valor);
+        let trilho = Rect::from_min_max(pos2(linha.left() + 64.0, y - 2.0), pos2(linha.right() - 40.0, y + 2.0));
+        pintor.rect_filled(trilho, CornerRadius::same(2), p.realce);
         if let Some(m) = medida {
             let cheia = Rect::from_min_size(trilho.min, vec2(trilho.width() * m.fracao.clamp(0.0, 1.0), trilho.height()));
             pintor.rect_filled(cheia, CornerRadius::same(2), cor);
@@ -1675,7 +1676,7 @@ fn barras_de_uso(ui: &Ui, rect: Rect, uso: &Uso) {
             None if rotulo == "Contexto" => "Contexto: o agente em foco ainda não informou".to_string(),
             None => format!("{rotulo}: o Claude Code informa depois da primeira resposta de um agente"),
         };
-        ui.interact(coluna, Id::new(("uso", i)), Sense::hover()).on_hover_text(dica);
+        ui.interact(linha, Id::new(("uso", i)), Sense::hover()).on_hover_text(dica);
     }
 }
 

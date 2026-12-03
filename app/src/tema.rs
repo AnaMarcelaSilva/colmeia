@@ -1168,6 +1168,8 @@ pub enum Icone {
     Parar,
     // O trilho da barra lateral.
     Grade,
+    /// A Visão geral do workspace.
+    Casa,
     Painel,
     // O quadro e as abas do topo.
     Coluna,
@@ -1232,6 +1234,12 @@ pub fn desenhar_icone(pintor: &egui::Painter, c: Pos2, icone: Icone, cor: Color3
             for dx in [-5.0, 0.0, 5.0] {
                 pintor.circle_filled(c + vec2(dx, 0.0), 1.6, cor);
             }
+        }
+        Icone::Casa => {
+            pintor.add(Shape::line(vec![c + vec2(-6.5, -0.5), c + vec2(0.0, -6.5), c + vec2(6.5, -0.5)], traco));
+            let corpo = Rect::from_min_max(c + vec2(-4.5, -2.0), c + vec2(4.5, 6.0));
+            pintor.rect_stroke(corpo, CornerRadius::same(1), traco, egui::StrokeKind::Middle);
+            pintor.line_segment([c + vec2(0.0, 2.5), c + vec2(0.0, 6.0)], traco);
         }
         Icone::Fechar => {
             let m = 4.5;
