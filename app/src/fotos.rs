@@ -482,6 +482,10 @@ fn conversas_da_sessao() {
         }
     });
     foto(&mut h, "conversas-da-sessao");
+    // O grupo de ferramentas aberto: cada uma com o argumento inteiro.
+    h.get_by_label("ferramentas 1").click();
+    h.run_steps(3);
+    foto(&mut h, "conversas-ferramentas-abertas");
 }
 
 /// Um texto longo colado na caixa: ela cresce até 5 linhas (contando as
@@ -506,6 +510,21 @@ fn conversas_texto_longo_na_caixa() {
     });
     h.run_steps(3);
     foto(&mut h, "conversas-texto-longo");
+}
+
+/// Nenhuma conversa escolhida: a visão do que espera você, em cartões.
+#[test]
+fn conversas_sem_escolha() {
+    let tarefas = tarefas_ficticias();
+    let no_escopo: HashSet<i64> = [1, 2].into_iter().collect();
+    let rotulos: std::collections::HashMap<i64, String> = [(1, "loja-web".to_string()), (2, "api-pedidos".to_string())].into_iter().collect();
+    let mut c = conversas::Conversas::default();
+    let mut h = harness(1600.0, 900.0, move |ui| {
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
+        let area = ui.max_rect().shrink(20.0);
+        c.mostrar(ui, area, &tarefas, &no_escopo, Some(&rotulos), true, 78.0, 0.0, true);
+    });
+    foto(&mut h, "conversas-sem-escolha");
 }
 
 #[test]

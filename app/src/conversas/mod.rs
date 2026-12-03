@@ -28,12 +28,12 @@ use frase::{altura_das_partes, largura_das_partes, montar_frase, mostrar_partes,
 const LINHAS: usize = 600;
 /// De quanto em quanto tempo a conversa é pedida, com o agente rodando.
 const PASSO: f64 = 1.0;
-const LARGURA_LISTA: f32 = 320.0;
+const LARGURA_LISTA: f32 = 360.0;
 /// A conversa é uma coluna de leitura no meio do painel: mais larga que
 /// isso, a linha fica longa demais para ler.
 const LARGURA_CONVERSA: f32 = 900.0;
 const VAO: f32 = 12.0;
-const LINHA_TAREFA: f32 = 54.0;
+const LINHA_TAREFA: f32 = 56.0;
 const ALTURA_CABECA: f32 = 66.0;
 /// A margem de dentro da lista (a mesma das colunas da aba Arquivos) e a
 /// da conversa, mais folgada por ser texto corrido.
@@ -116,6 +116,8 @@ pub struct Conversas {
     erro_envio: Option<String>,
     /// A tarefa escolhida acabou de mudar: a lista rola até ela uma vez.
     rolar_ate: Option<i64>,
+    /// "Ir para o fim" foi clicado: a conversa rola até este ponto no próximo quadro.
+    ir_ao_fim: Option<f32>,
     canal: (Sender<Resposta>, Receiver<Resposta>),
 }
 
@@ -129,6 +131,7 @@ impl Default for Conversas {
             enviando: false,
             erro_envio: None,
             rolar_ate: None,
+            ir_ao_fim: None,
             canal: mpsc::channel(),
         }
     }
@@ -385,8 +388,7 @@ impl Conversas {
             }
             None => {
                 self.papo = None;
-                let ha = tarefas.iter().any(|t| no_escopo.contains(&t.projeto_id));
-                self.sem_escolha(ui, direita, ha, com_lista, pode_mudar, &mut saida);
+                self.sem_escolha(ui, direita, tarefas, no_escopo, rotulos, com_lista, pode_mudar, &mut saida);
             }
         }
         saida
@@ -394,6 +396,7 @@ impl Conversas {
 
     // A lista
 
+    #[allow(clippy::too_many_arguments)]
     fn lista(
         &mut self,
         ui: &mut egui::Ui,
@@ -579,18 +582,26 @@ impl Conversas {
         } else {
             let mut filho = ui.new_child(egui::UiBuilder::new().id_salt(("conversa", t.id)).max_rect(corpo).layout(egui::Layout::top_down(egui::Align::Min)));
             filho.set_clip_rect(corpo);
-            egui::ScrollArea::vertical()
+            let mut rolagem = egui::ScrollArea::vertical()
                 .id_salt(("conversa-rolagem", papo.agente))
                 .auto_shrink(false)
                 .stick_to_bottom(true)
-                .scroll_source(egui::scroll_area::ScrollSource::MOUSE_WHEEL | egui::scroll_area::ScrollSource::SCROLL_BAR)
-                .show(&mut filho, |ui| {
-                    ui.add_space(6.0);
-                    let (c, o) = blocos(ui, papo, a.ativo);
-                    clicado = c;
-                    opcao = o;
-                    ui.add_space(6.0);
-                });
+                .scroll_source(egui::scroll_area::ScrollSource::MOUSE_WHEEL | egui::scroll_area::ScrollSource::SCROLL_BAR);
+            if let Some(y) = self.ir_ao_fim.take() {
+                rolagem = rolagem.vertical_scroll_offset(y);
+            }
+            let saida_rolagem = rolagem.show(&mut filho, |ui| {
+                ui.add_space(6.0);
+                let (c, o) = blocos(ui, papo, a.ativo, &a.nome_com_papel());
+                clicado = c;
+                opcao = o;
+                ui.add_space(6.0);
+            });
+            // Rolada para cima, a conversa ganha um botão para voltar ao fim.
+            let fim = (saida_rolagem.content_size.y - saida_rolagem.inner_rect.height()).max(0.0);
+            if fim - saida_rolagem.state.offset.y > 120.0 && ir_para_o_fim(ui, corpo) {
+                self.ir_ao_fim = Some(fim);
+            }
         }
         if let Some(e) = &self.erro_envio {
             ui.painter().text(
@@ -638,7 +649,7 @@ impl Conversas {
             ui.new_child(egui::UiBuilder::new().id_salt(("cabeca-conversa", t.id)).max_rect(bloco).layout(egui::Layout::right_to_left(egui::Align::Center)));
         direita.spacing_mut().item_spacing.x = 8.0;
         if pode_mudar {
-            let rotulo = if agente.is_some() { "Nova conversa" } else { "Começar uma conversa" };
+            let rotulo = if agente.is_some() { "Novo agente" } else { "Começar uma conversa" };
             let r = tema::botao_secundario(&mut direita, rotulo)
                 .on_hover_text("Abre outro agente nesta tarefa, numa conversa nova ou numa guardada do Claude Code");
             if r.clicked() {
@@ -676,8 +687,9 @@ impl Conversas {
         // A segunda linha: etiqueta do projeto, a branch e o agente.
         let y = faixa.top() + 38.0;
         let mut xi = x;
-        let e = chip_do_tipo(pintor, pos2(xi, y), t.conversa);
-        xi = e.right() + 8.0;
+        if t.conversa {
+            xi = chip_do_tipo(pintor, pos2(xi, y), true).right() + 8.0;
+        }
         if let Some(nome) = rotulos.and_then(|r| r.get(&t.projeto_id)) {
             let e = tema::etiqueta(pintor, pos2(xi, y), nome, tema::fonte_etiqueta(), p.suave);
             xi = e.right() + 8.0;
@@ -702,30 +714,97 @@ impl Conversas {
         pintor.hline(faixa.x_range(), rect.top() + ALTURA_CABECA - 6.0, Stroke::new(1.0, p.borda.gamma_multiply(0.7)));
     }
 
-    /// Nenhuma tarefa escolhida: o convite, no meio do painel.
-    fn sem_escolha(&mut self, ui: &mut egui::Ui, rect: Rect, ha_tarefas: bool, com_lista: bool, pode_mudar: bool, saida: &mut Saida) {
+    /// Nenhuma tarefa escolhida: o que pede você agora, em cartões que abrem
+    /// a conversa (as que esperam você e as que têm agente rodando; sem
+    /// nenhuma das duas, as mais recentes). Sem tarefa nenhuma, o convite a
+    /// começar.
+    #[allow(clippy::too_many_arguments)]
+    fn sem_escolha(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        tarefas: &[Tarefa],
+        no_escopo: &HashSet<i64>,
+        rotulos: Option<&HashMap<i64, String>>,
+        com_lista: bool,
+        pode_mudar: bool,
+        saida: &mut Saida,
+    ) {
         let p = cores();
-        let texto = match (ha_tarefas, com_lista) {
-            (false, _) => "Ainda não há conversas por aqui. Comece uma: ela não precisa de tarefa.",
-            (true, true) => "Escolha uma conversa na lista, ou comece uma nova sem tarefa.",
-            (true, false) => "Escolha uma conversa para ver o que o agente escreveu.",
+        let mut visiveis: Vec<&Tarefa> = tarefas.iter().filter(|t| no_escopo.contains(&t.projeto_id)).collect();
+        visiveis.sort_by_key(|t| (grupo_da(t), std::cmp::Reverse(t.id)));
+        let conta = |g: Grupo| visiveis.iter().filter(|t| grupo_da(t) == g).count();
+        let (esperam, rodando) = (conta(Grupo::EsperaVoce), conta(Grupo::ComAgente));
+        if visiveis.is_empty() {
+            let centro = Rect::from_center_size(rect.center(), vec2((rect.width() - 80.0).min(420.0), 130.0));
+            let mut filho =
+                ui.new_child(egui::UiBuilder::new().id_salt("conversas-vazio").max_rect(centro).layout(egui::Layout::top_down(egui::Align::Center)));
+            filho.label(egui::RichText::new("Nenhuma conversa ainda").font(forte(17.0)).color(p.texto));
+            filho.add_space(6.0);
+            filho.add(
+                egui::Label::new(
+                    egui::RichText::new("Comece uma: ela não precisa de tarefa no quadro, e vira tarefa depois se crescer.").size(13.0).color(p.suave),
+                )
+                .wrap(),
+            );
+            filho.add_space(16.0);
+            if pode_mudar {
+                botoes_de_comecar(&mut filho, saida);
+            }
+            return;
+        }
+        let largura = (rect.width() - 2.0 * MARGEM - 32.0).min(720.0);
+        let coluna =
+            Rect::from_min_max(pos2(rect.center().x - largura / 2.0, rect.top() + 36.0), pos2(rect.center().x + largura / 2.0, rect.bottom() - MARGEM));
+        let mut ui = ui.new_child(egui::UiBuilder::new().id_salt("conversas-visao").max_rect(coluna).layout(egui::Layout::top_down(egui::Align::Min)));
+        ui.set_clip_rect(rect.shrink(2.0));
+        ui.label(egui::RichText::new("Conversas").font(forte(20.0)).color(p.texto));
+        ui.add_space(4.0);
+        let resumo = match (esperam, rodando) {
+            (0, 0) => "Nada esperando você agora. Escolha uma conversa na lista para continuar.".to_string(),
+            (0, r) => format!("Nada esperando você. {} rodando.", if r == 1 { "1 agente".to_string() } else { format!("{r} agentes") }),
+            (e, 0) => format!("{} esperando você.", if e == 1 { "1 conversa".to_string() } else { format!("{e} conversas") }),
+            (e, r) => format!(
+                "{} esperando você e {} rodando.",
+                if e == 1 { "1 conversa".to_string() } else { format!("{e} conversas") },
+                if r == 1 { "1 agente".to_string() } else { format!("{r} agentes") }
+            ),
         };
-        let centro = Rect::from_center_size(rect.center(), vec2((rect.width() - 80.0).min(380.0), 110.0));
-        let mut filho = ui.new_child(egui::UiBuilder::new().id_salt("conversas-vazio").max_rect(centro).layout(egui::Layout::top_down(egui::Align::Center)));
-        filho.label(egui::RichText::new("Conversas").size(15.0).strong().color(p.texto));
-        filho.add_space(6.0);
-        filho.add(egui::Label::new(egui::RichText::new(texto).size(12.5).color(p.suave)).wrap());
-        filho.add_space(14.0);
-        if pode_mudar {
-            filho.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if tema::botao_principal(ui, "+ Nova conversa", true).clicked() {
-                    saida.acoes.push(Acao::NovaConversa);
+        ui.label(egui::RichText::new(resumo).size(13.5).color(p.suave));
+        // Sem a lista ao lado, os botões de começar ficam aqui (com ela, o
+        // "+ Nova conversa" já está no topo da lista).
+        if pode_mudar && !com_lista {
+            ui.add_space(12.0);
+            botoes_de_comecar(&mut ui, saida);
+        }
+        ui.add_space(22.0);
+        let secoes: Vec<(&str, Vec<&Tarefa>)> = if esperam + rodando > 0 {
+            [Grupo::EsperaVoce, Grupo::ComAgente]
+                .into_iter()
+                .map(|g| (g.titulo(), visiveis.iter().copied().filter(|t| grupo_da(t) == g).collect::<Vec<_>>()))
+                .filter(|(_, v)| !v.is_empty())
+                .collect()
+        } else {
+            let recentes: Vec<&Tarefa> = visiveis.iter().copied().filter(|t| grupo_da(t) == Grupo::Parada).take(5).collect();
+            if recentes.is_empty() { Vec::new() } else { vec![("Paradas mais recentes", recentes)] }
+        };
+        let mut escolher = None;
+        egui::ScrollArea::vertical().id_salt("conversas-visao-rolagem").auto_shrink(false).show(&mut ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            let largura = ui.available_width() - registro::MARGEM_ROLAGEM;
+            for (titulo, lista) in &secoes {
+                ui.label(egui::RichText::new(format!("{} · {}", titulo.to_uppercase(), lista.len())).font(tema::fonte_secao()).color(p.suave));
+                for t in lista {
+                    if cartao_da_conversa(ui, largura, t, rotulos) {
+                        escolher = Some(t.id);
+                    }
                 }
-                if tema::botao_secundario(ui, "+ Nova tarefa").clicked() {
-                    saida.acoes.push(Acao::NovaTarefa);
-                }
-            });
+                ui.add_space(14.0);
+            }
+        });
+        if let Some(id) = escolher {
+            self.escolher(id);
+            self.erro_envio = None;
         }
     }
 
@@ -758,45 +837,118 @@ impl Conversas {
     }
 }
 
-/// Uma tarefa na lista: a marca da coluna, o título e, embaixo, o projeto e
-/// o agente com o estado (em âmbar quando espera você); a hora à direita.
+/// "+ Nova conversa" e "+ Nova tarefa", lado a lado.
+fn botoes_de_comecar(ui: &mut egui::Ui, saida: &mut Saida) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        if tema::botao_principal(ui, "+ Nova conversa", true).on_hover_text("Uma conversa com o agente, sem tarefa no quadro").clicked() {
+            saida.acoes.push(Acao::NovaConversa);
+        }
+        if tema::botao_secundario(ui, "+ Nova tarefa").clicked() {
+            saida.acoes.push(Acao::NovaTarefa);
+        }
+    });
+}
+
+/// Um cartão da visão geral: a marca, o título, o que o agente quer (em
+/// âmbar quando espera você), o projeto e a hora; acende sob o mouse e abre
+/// a conversa no clique.
+fn cartao_da_conversa(ui: &mut egui::Ui, largura: f32, t: &Tarefa, rotulos: Option<&HashMap<i64, String>>) -> bool {
+    let p = cores();
+    let (rect, r) = ui.allocate_exact_size(vec2(largura, 64.0), Sense::click());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("abrir conversa {}", t.titulo)));
+    let acesa = r.hovered();
+    let pintor = ui.painter();
+    let fundo = if acesa { p.realce } else { p.superficie_alta };
+    pintor.rect(rect, CornerRadius::same(12), fundo, Stroke::new(1.0, p.borda.gamma_multiply(0.8)), StrokeKind::Inside);
+    let espera = grupo_da(t) == Grupo::EsperaVoce;
+    if espera {
+        // A faixa âmbar à esquerda: o que precisa de você salta primeiro.
+        let faixa = Rect::from_min_size(rect.min + vec2(0.0, 12.0), vec2(3.0, rect.height() - 24.0));
+        pintor.rect_filled(faixa, CornerRadius::same(2), p.alerta);
+    }
+    let (cor, _, marca) = tema::estado_da_tarefa(t.coluna.chave(), t.erro.is_some(), false);
+    let y1 = rect.top() + 23.0;
+    let y2 = rect.top() + 43.0;
+    tema::marca(pintor, pos2(rect.left() + 22.0, y1), 5.0, cor, marca);
+    let x = rect.left() + 38.0;
+    let agente = agente_da(t);
+    let (estado, hora) = agente.map(|a| a.estado_curto()).unwrap_or_default();
+    let direita = rect.right() - 16.0;
+    let fim = if acesa { "Abrir  →".to_string() } else { hora_curta(&hora) };
+    let g_fim = pintor.layout_no_wrap(fim, FontId::proportional(PEQUENA), if acesa { p.texto } else { p.suave });
+    let largura_fim = g_fim.size().x + 14.0;
+    pintor.galley(pos2(direita - g_fim.size().x, rect.center().y - g_fim.size().y / 2.0), g_fim, p.suave);
+    texto_cortado(pintor, pos2(x, y1), &t.titulo, forte(14.0), p.texto, direita - x - largura_fim);
+    let mut job = egui::text::LayoutJob::default();
+    let o_que = match (&t.motivo, agente) {
+        (Some(m), _) => m.clone(),
+        (None, Some(a)) => format!("{} · {}", a.nome_com_papel(), estado.to_lowercase()),
+        (None, None) => "Sem agente".to_string(),
+    };
+    let cor_o_que = if espera { p.alerta } else { agente.map(|a| a.visual().cor()).unwrap_or(p.suave) };
+    job.append(&o_que, 0.0, egui::TextFormat::simple(FontId::proportional(12.5), cor_o_que));
+    if let Some(nome) = rotulos.and_then(|r| r.get(&t.projeto_id)) {
+        job.append(&format!("  ·  {nome}"), 0.0, egui::TextFormat::simple(FontId::proportional(12.5), p.suave));
+    }
+    job.wrap = egui::text::TextWrapping::truncate_at_width((direita - x - largura_fim).max(20.0));
+    let g = pintor.layout_job(job);
+    pintor.galley(pos2(x, y2 - g.size().y / 2.0), g, p.suave);
+    r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// Uma tarefa na lista: a marca da coluna e o título com a hora à direita;
+/// embaixo, o estado do agente (em âmbar quando espera você) e o projeto. O
+/// chip CONVERSA só nas conversas soltas: tarefa é o normal e não precisa
+/// de rótulo.
 fn linha_da_tarefa(pintor: &egui::Painter, rect: Rect, t: &Tarefa, rotulos: Option<&HashMap<i64, String>>) {
     let p = cores();
     let concluida = t.coluna == Coluna::Concluido;
     let (cor, _, marca) = tema::estado_da_tarefa(t.coluna.chave(), t.erro.is_some(), false);
-    tema::marca(pintor, pos2(rect.left() + 16.0, rect.top() + 19.0), 4.5, cor, marca);
-    let cor_titulo = if concluida { p.suave } else { p.texto };
+    let y1 = rect.top() + 20.0;
+    let y2 = rect.top() + 39.0;
+    tema::marca(pintor, pos2(rect.left() + 15.0, y1), 4.5, cor, marca);
     let agente = agente_da(t);
     let (estado, hora) = match agente {
         Some(a) => a.estado_curto(),
         None => (String::new(), String::new()),
     };
-    let hora = hora.trim_start_matches([' ', '·']).trim().to_string();
-    let g_hora = pintor.layout_no_wrap(hora, FontId::proportional(MIUDA), p.suave);
-    let largura_hora = if g_hora.size().x > 0.0 { g_hora.size().x + 8.0 } else { 0.0 };
     let x = rect.left() + 30.0;
-    let largura = rect.right() - 10.0 - x;
-    texto_cortado(pintor, pos2(x, rect.top() + 19.0), &t.titulo, forte(13.0), cor_titulo, largura - largura_hora);
-    let chip = chip_do_tipo(pintor, pos2(x, rect.top() + 30.0), t.conversa);
-    let x_sub = chip.right() + 6.0;
-    let mut partes: Vec<String> = Vec::new();
-    if let Some(nome) = rotulos.and_then(|r| r.get(&t.projeto_id)) {
-        partes.push(nome.clone());
-    }
-    match agente {
-        Some(a) => partes.push(format!("{} · {}", a.nome(), estado.to_lowercase())),
-        None => partes.push("sem agente".to_string()),
+    let direita = rect.right() - 10.0;
+    let g_hora = pintor.layout_no_wrap(hora_curta(&hora), FontId::proportional(MIUDA), p.suave);
+    let largura_hora = if g_hora.size().x > 0.0 { g_hora.size().x + 10.0 } else { 0.0 };
+    pintor.galley(pos2(direita - g_hora.size().x, y1 - g_hora.size().y / 2.0), g_hora, p.suave);
+    let cor_titulo = if concluida { p.suave } else { p.texto };
+    texto_cortado(pintor, pos2(x, y1), &t.titulo, forte(13.0), cor_titulo, direita - x - largura_hora);
+    let mut xi = x;
+    if t.conversa {
+        xi = chip_do_tipo(pintor, pos2(xi, y2 - 8.0), true).right() + 6.0;
     }
     let espera = t.motivo.is_some() && !concluida;
-    let cor_sub = if espera { p.alerta } else { p.suave };
-    texto_cortado(pintor, pos2(x_sub, rect.top() + 38.0), &partes.join(" · "), FontId::proportional(11.5), cor_sub, largura - largura_hora - (x_sub - x));
-    if largura_hora > 0.0 {
-        pintor.galley(pos2(rect.right() - 10.0 - g_hora.size().x, rect.top() + 38.0 - g_hora.size().y / 2.0), g_hora, p.suave);
+    let (texto_estado, cor_estado) = match agente {
+        Some(_) if espera => (estado, p.alerta),
+        Some(a) if a.ativo => (estado, a.visual().cor()),
+        Some(_) => (estado, p.suave),
+        None => ("Sem agente".to_string(), p.suave),
+    };
+    let mut job = egui::text::LayoutJob::default();
+    job.append(&texto_estado, 0.0, egui::TextFormat::simple(FontId::proportional(11.5), cor_estado));
+    if let Some(nome) = rotulos.and_then(|r| r.get(&t.projeto_id)) {
+        job.append(&format!("  ·  {nome}"), 0.0, egui::TextFormat::simple(FontId::proportional(11.5), p.suave));
     }
+    job.wrap = egui::text::TextWrapping::truncate_at_width((direita - xi).max(20.0));
+    let g = pintor.layout_job(job);
+    pintor.galley(pos2(xi, y2 - g.size().y / 2.0), g, p.suave);
+}
+
+/// " às 14:57" ou " · 14:32" vira "14:57".
+fn hora_curta(hora: &str) -> String {
+    hora.trim_start_matches([' ', '·']).trim_start_matches("às").trim().to_string()
 }
 
 /// O chip que diz o que é: CONVERSA (solta, fora do quadro) em cinza ou
-/// TAREFA em destaque. Desenhado pelo canto de cima à esquerda; devolve o rect.
+/// TAREFA em destaque (hoje só a conversa solta leva chip). Desenhado pelo
+/// canto de cima à esquerda; devolve o rect.
 fn chip_do_tipo(pintor: &egui::Painter, pos: egui::Pos2, conversa: bool) -> Rect {
     let p = cores();
     let (texto, cor) = if conversa { ("CONVERSA", p.suave) } else { ("TAREFA", p.destaque) };
@@ -811,8 +963,10 @@ fn chip_do_tipo(pintor: &egui::Painter, pos: egui::Pos2, conversa: bool) -> Rect
 /// frases do agente em texto corrido, as ferramentas numa linha discreta que
 /// abre no clique, a pergunta numa caixa âmbar com as opções em botões.
 /// Devolve o grupo de ferramentas clicado e a opção escolhida.
-fn blocos(ui: &mut egui::Ui, papo: &Papo, ativo: bool) -> (Option<usize>, Option<u8>) {
+fn blocos(ui: &mut egui::Ui, papo: &Papo, ativo: bool, nome: &str) -> (Option<usize>, Option<u8>) {
     let p = cores();
+    // A vez do agente começa com o nome dele, como numa conversa em grupo.
+    let mut nova_vez = true;
     let largura = ui.available_width() - registro::MARGEM_ROLAGEM;
     let mono = FontId::new(PEQUENA, FontFamily::Monospace);
     let mut clicado = None;
@@ -830,9 +984,13 @@ fn blocos(ui: &mut egui::Ui, papo: &Papo, ativo: bool) -> (Option<usize>, Option
                 // Um balão macio, sem moldura, como num app de conversa.
                 ui.painter().rect_filled(balao, CornerRadius { nw: 18, ne: 18, sw: 18, se: 6 }, tema::fundo_tingido(p, p.destaque, tema::claro()));
                 mostrar_partes(ui, balao.min + vec2(12.0, 8.0 + alto_extra / 2.0), partes, p.texto);
-                ui.add_space(14.0);
+                ui.add_space(18.0);
+                nova_vez = true;
             }
             Bloco::Frase(t) => {
+                if std::mem::take(&mut nova_vez) {
+                    rotulo_da_vez(ui, largura, nome);
+                }
                 let partes = montar_frase(ui.painter(), t, NORMAL, p.texto, largura - 8.0);
                 let alto = altura_das_partes(&partes);
                 let (rect, _) = ui.allocate_exact_size(vec2(largura, alto), Sense::hover());
@@ -840,16 +998,51 @@ fn blocos(ui: &mut egui::Ui, papo: &Papo, ativo: bool) -> (Option<usize>, Option
                 ui.add_space(14.0);
             }
             Bloco::Nota(t) => {
-                let g = ui.painter().layout(nota_legivel(t), FontId::proportional(MIUDA), p.suave, largura - 8.0);
+                let nota = nota_legivel(t);
+                // "Levou 9s · terminou às 14:57" fecha a vez: uma linha no meio, com o texto.
+                if nota.starts_with("Levou ") {
+                    let g = ui.painter().layout_no_wrap(nota, FontId::proportional(MIUDA), p.suave);
+                    let (rect, _) = ui.allocate_exact_size(vec2(largura, g.size().y + 8.0), Sense::hover());
+                    let c = rect.center();
+                    let meio = g.size().x / 2.0 + 12.0;
+                    let traco = Stroke::new(1.0, p.borda.gamma_multiply(0.7));
+                    ui.painter().hline(rect.left()..=(c.x - meio).max(rect.left()), c.y, traco);
+                    ui.painter().hline((c.x + meio).min(rect.right())..=rect.right(), c.y, traco);
+                    ui.painter().galley(c - g.size() / 2.0, g, p.suave);
+                    ui.add_space(16.0);
+                    nova_vez = true;
+                    continue;
+                }
+                // O andamento de agora ganha o ponto do agente trabalhando.
+                if nota.starts_with("Trabalhando") {
+                    let g = ui.painter().layout_no_wrap(nota, FontId::proportional(PEQUENA), p.destaque);
+                    let (rect, _) = ui.allocate_exact_size(vec2(largura, g.size().y + 4.0), Sense::hover());
+                    ui.painter().circle_filled(pos2(rect.left() + 4.0, rect.center().y), 3.5, p.destaque);
+                    ui.painter().galley(pos2(rect.left() + 14.0, rect.center().y - g.size().y / 2.0), g, p.destaque);
+                    ui.add_space(10.0);
+                    continue;
+                }
+                let g = ui.painter().layout(nota, FontId::proportional(MIUDA), p.suave, largura - 8.0);
                 let (rect, _) = ui.allocate_exact_size(vec2(largura, g.size().y), Sense::hover());
                 texto_selecionavel(ui, Rect::from_min_size(rect.min, g.size()), g);
                 ui.add_space(10.0);
             }
             Bloco::Ferramentas(lista) => {
+                if std::mem::take(&mut nova_vez) {
+                    rotulo_da_vez(ui, largura, nome);
+                }
                 let aberto = papo.abertos.contains(&i);
                 let tem_detalhe = lista.iter().any(Ferramenta::tem_detalhe);
-                let resumo = lista.iter().map(Ferramenta::resumo).collect::<Vec<_>>().join(" · ");
-                let mut job = egui::text::LayoutJob::simple_singleline(resumo, FontId::proportional(PEQUENA), p.suave);
+                // Por tipo e contagem ("Leu 2 arquivos e rodou 3 comandos"),
+                // com o total das edições; o comando inteiro só aberto.
+                let fonte = FontId::proportional(PEQUENA);
+                let mut job = egui::text::LayoutJob::default();
+                job.append(&conversa::resumo_do_grupo(lista), 0.0, egui::TextFormat::simple(fonte.clone(), p.suave));
+                let (mais, menos) = lista.iter().filter_map(Ferramenta::contagem).fold((0, 0), |(a, b), (m, n)| (a + m, b + n));
+                if mais + menos > 0 {
+                    job.append(&format!("   +{mais}"), 0.0, egui::TextFormat::simple(fonte.clone(), p.ok));
+                    job.append(&format!(" −{menos}"), 0.0, egui::TextFormat::simple(fonte, p.erro));
+                }
                 job.wrap = egui::text::TextWrapping::truncate_at_width(largura - 24.0);
                 let g = ui.painter().layout_job(job);
                 let (faixa, r) = ui.allocate_exact_size(vec2(largura, 20.0), if tem_detalhe { Sense::click() } else { Sense::hover() });
@@ -865,6 +1058,7 @@ fn blocos(ui: &mut egui::Ui, papo: &Papo, ativo: bool) -> (Option<usize>, Option
                     ui.painter().line_segment([c + vec2(2.0, 0.0), c + vec2(-2.0, 3.5)], seta);
                 }
                 ui.painter().galley(pos2(faixa.left() + 20.0, faixa.center().y - g.size().y / 2.0), g, p.suave);
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("ferramentas {i}")));
                 if tem_detalhe {
                     let dica = if aberto { "Esconder o que cada ferramenta fez" } else { "Ver o que cada ferramenta fez" };
                     if r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(dica).clicked() {
@@ -872,24 +1066,36 @@ fn blocos(ui: &mut egui::Ui, papo: &Papo, ativo: bool) -> (Option<usize>, Option
                     }
                 }
                 if aberto {
+                    // Cada ferramenta numa linha: o verbo e o argumento inteiro
+                    // em monoespaçada (cortado na largura), com um fio à esquerda.
+                    let topo = ui.cursor().top();
+                    ui.add_space(2.0);
                     for f in lista {
                         let mut job = egui::text::LayoutJob::default();
-                        job.append(&f.resumo(), 0.0, egui::TextFormat::simple(FontId::proportional(PEQUENA), p.suave));
+                        job.append(f.verbo(), 0.0, egui::TextFormat::simple(FontId::proportional(PEQUENA), p.suave));
+                        let argumento = f.argumento_em_linha();
+                        if !argumento.is_empty() {
+                            job.append(&format!("  {argumento}"), 0.0, egui::TextFormat::simple(mono.clone(), p.texto.gamma_multiply(0.85)));
+                        }
                         if let Some((mais, menos)) = f.contagem() {
                             job.append(&format!("  +{mais}"), 0.0, egui::TextFormat::simple(FontId::proportional(PEQUENA), p.ok));
                             job.append(&format!(" −{menos}"), 0.0, egui::TextFormat::simple(FontId::proportional(PEQUENA), p.erro));
                         }
-                        job.wrap.max_width = largura - 24.0;
-                        job.wrap.max_rows = 1;
+                        job.wrap = egui::text::TextWrapping::truncate_at_width(largura - 36.0);
                         let g = ui.painter().layout_job(job);
-                        let (rect, _) = ui.allocate_exact_size(vec2(largura, g.size().y + 3.0), Sense::hover());
-                        ui.painter().galley(pos2(rect.left() + 20.0, rect.top()), g, p.suave);
+                        let (rect, r) = ui.allocate_exact_size(vec2(largura, g.size().y + 4.0), Sense::hover());
+                        if !argumento.is_empty() {
+                            r.on_hover_text(egui::RichText::new(argumento).font(mono.clone()));
+                        }
+                        ui.painter().galley(pos2(rect.left() + 24.0, rect.top() + 2.0), g, p.suave);
                         for linha in f.resultado.iter().take(3) {
-                            let g = ui.painter().layout(linha.clone(), mono.clone(), p.suave, largura - 36.0);
+                            let g = ui.painter().layout(linha.clone(), mono.clone(), p.suave, largura - 48.0);
                             let (rect, _) = ui.allocate_exact_size(vec2(largura, g.size().y + 2.0), Sense::hover());
-                            ui.painter().galley(pos2(rect.left() + 32.0, rect.top()), g, p.suave.gamma_multiply(0.8));
+                            ui.painter().galley(pos2(rect.left() + 36.0, rect.top()), g, p.suave.gamma_multiply(0.8));
                         }
                     }
+                    let fundo = ui.cursor().top();
+                    ui.painter().vline(faixa.left() + 7.0, (topo + 2.0)..=(fundo - 2.0), Stroke::new(1.0, p.borda));
                 }
                 ui.add_space(8.0);
             }
@@ -907,6 +1113,36 @@ fn blocos(ui: &mut egui::Ui, papo: &Papo, ativo: bool) -> (Option<usize>, Option
         }
     }
     (clicado, opcao)
+}
+
+/// O botão redondo no pé da conversa que volta ao fim dela. Devolve o clique.
+fn ir_para_o_fim(ui: &mut egui::Ui, corpo: Rect) -> bool {
+    let p = cores();
+    let texto = "Ir para o fim";
+    let g = ui.painter().layout_no_wrap(texto.into(), FontId::proportional(PEQUENA), p.texto);
+    let tamanho = vec2(g.size().x + 44.0, 30.0);
+    let rect = Rect::from_center_size(pos2(corpo.center().x, corpo.bottom() - 10.0 - tamanho.y / 2.0), tamanho);
+    let r = ui.interact(rect, Id::new("conversa-ir-ao-fim"), Sense::click());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, texto));
+    let fundo = if r.hovered() { p.realce } else { p.superficie_alta };
+    ui.painter().rect(rect, CornerRadius::same(15), fundo, Stroke::new(1.0, p.borda), StrokeKind::Inside);
+    // A seta para baixo, desenhada (não depende da fonte ter o caractere).
+    let c = pos2(rect.left() + 18.0, rect.center().y);
+    let traco = Stroke::new(1.5, p.texto);
+    ui.painter().line_segment([c + vec2(0.0, -5.0), c + vec2(0.0, 5.0)], traco);
+    ui.painter().line_segment([c + vec2(-4.0, 1.0), c + vec2(0.0, 5.0)], traco);
+    ui.painter().line_segment([c + vec2(4.0, 1.0), c + vec2(0.0, 5.0)], traco);
+    ui.painter().galley(pos2(rect.left() + 30.0, rect.center().y - g.size().y / 2.0), g, p.texto);
+    r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// O nome do agente no começo da vez dele: um ponto e o nome, pequenos.
+fn rotulo_da_vez(ui: &mut egui::Ui, largura: f32, nome: &str) {
+    let p = cores();
+    let (rect, _) = ui.allocate_exact_size(vec2(largura, 18.0), Sense::hover());
+    ui.painter().circle_filled(pos2(rect.left() + 4.0, rect.center().y), 3.5, p.destaque);
+    ui.painter().text(pos2(rect.left() + 14.0, rect.center().y), Align2::LEFT_CENTER, nome, forte(11.5), p.suave);
+    ui.add_space(4.0);
 }
 
 /// O cartão em que o agente pede algo: o rótulo, o título em português, a

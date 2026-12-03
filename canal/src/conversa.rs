@@ -45,22 +45,114 @@ pub struct Pergunta {
 
 const MAX_RESULTADO: usize = 6;
 
+/// Um grupo de ferramentas numa frase só, por tipo e contagem, na ordem em
+/// que apareceram: "Leu desconto.ts, rodou 3 comandos e editou 2 arquivos".
+/// O comando não entra (ele é comprido e ninguém lê de passagem); com um
+/// arquivo só, o nome dele entra.
+pub fn resumo_do_grupo(lista: &[Ferramenta]) -> String {
+    // (tipo, quantas vezes, os alvos distintos)
+    let mut tipos: Vec<(&str, usize, Vec<String>)> = Vec::new();
+    for f in lista {
+        let tipo = match f.nome.as_str() {
+            "Read" => "ler",
+            "Write" | "Edit" | "Update" | "MultiEdit" => "editar",
+            "Bash" => "rodar",
+            "Grep" | "Glob" | "Search" | "WebSearch" => "procurar",
+            "Task" | "Agent" => "delegar",
+            "WebFetch" | "Fetch" => "abrir",
+            "TodoWrite" => "anotar",
+            outro => outro,
+        };
+        let alvo = f.alvo();
+        match tipos.iter_mut().find(|(t, _, _)| *t == tipo) {
+            Some((_, n, alvos)) => {
+                *n += 1;
+                if !alvos.contains(&alvo) {
+                    alvos.push(alvo);
+                }
+            }
+            None => tipos.push((tipo, 1, vec![alvo])),
+        }
+    }
+    let plural = |n: usize, um: &str, varios: &str| if n == 1 { format!("1 {um}") } else { format!("{n} {varios}") };
+    let partes: Vec<String> = tipos
+        .into_iter()
+        .map(|(tipo, n, alvos)| {
+            let arquivos = |verbo: &str| match alvos.as_slice() {
+                [um] if !um.is_empty() => format!("{verbo} {um}"),
+                _ => format!("{verbo} {}", plural(alvos.len(), "arquivo", "arquivos")),
+            };
+            match tipo {
+                "ler" => arquivos("leu"),
+                "editar" => arquivos("editou"),
+                "rodar" => format!("rodou {}", plural(n, "comando", "comandos")),
+                "procurar" => format!("fez {}", plural(n, "busca", "buscas")),
+                "delegar" => format!("delegou {}", plural(n, "tarefa", "tarefas")),
+                "abrir" => format!("abriu {}", plural(n, "página", "páginas")),
+                "anotar" => "anotou o plano".to_string(),
+                // O formato atual já vem traduzido ("Leu 1 arquivo"); o resto, pelo nome.
+                outro => {
+                    let mut s = minuscula(outro);
+                    if n > 1 && alvos.len() == 1 && alvos[0].is_empty() {
+                        s.push_str(&format!(" ({n}×)"));
+                    }
+                    s
+                }
+            }
+        })
+        .collect();
+    let frase = match partes.as_slice() {
+        [] => String::new(),
+        [so] => so.clone(),
+        [inicio @ .., ultima] => format!("{} e {ultima}", inicio.join(", ")),
+    };
+    maiuscula(&frase)
+}
+
+fn minuscula(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(p) if c.clone().next().is_some_and(|q| q.is_lowercase()) => p.to_lowercase().chain(c).collect(),
+        Some(p) => std::iter::once(p).chain(c).collect(),
+        None => String::new(),
+    }
+}
+
+fn maiuscula(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(p) => p.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
 impl Ferramenta {
     /// "Leu Cupom.tsx", "Rodou npm test", "Editou Checkout.tsx".
     pub fn resumo(&self) -> String {
-        let verbo = match self.nome.as_str() {
+        let verbo = self.verbo();
+        let alvo = self.alvo();
+        if alvo.is_empty() { verbo.to_string() } else { format!("{verbo} {alvo}") }
+    }
+
+    /// O verbo em português ("Read" vira "Leu"); um nome que não se conhece fica como veio.
+    pub fn verbo(&self) -> &str {
+        match self.nome.as_str() {
             "Read" => "Leu",
             "Write" => "Escreveu",
             "Edit" | "Update" | "MultiEdit" => "Editou",
             "Bash" => "Rodou",
             "Grep" | "Glob" | "Search" | "WebSearch" => "Procurou",
-            "Task" => "Delegou",
+            "Task" | "Agent" => "Delegou",
             "WebFetch" | "Fetch" => "Abriu",
             "TodoWrite" => "Anotou",
             outro => outro,
-        };
-        let alvo = self.alvo();
-        if alvo.is_empty() { verbo.to_string() } else { format!("{verbo} {alvo}") }
+        }
+    }
+
+    /// O argumento inteiro, numa linha só: o comando com as quebras virando
+    /// espaço, o caminho do arquivo como veio.
+    pub fn argumento_em_linha(&self) -> String {
+        self.argumento.trim().trim_matches('"').split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
     /// O argumento encurtado: o nome do arquivo num caminho, o comando como veio.
@@ -704,6 +796,23 @@ pub fn frase_do_markdown(texto: &str) -> String {
 
 #[cfg(test)]
 mod testes {
+    #[test]
+    fn o_grupo_vira_uma_frase_por_tipo() {
+        let f = |nome: &str, argumento: &str| Ferramenta { nome: nome.into(), argumento: argumento.into(), resultado: Vec::new() };
+        let lista = vec![
+            f("Read", "src/carrinho/desconto.ts"),
+            f("Bash", "D=/tmp/claude-1000/s/abc/scratchpad; f=$D/x.txt; cat $f"),
+            f("Read", "src/carrinho/desconto.ts"),
+            f("Bash", "npm test"),
+            f("Grep", "aplicarCupom"),
+            f("Edit", "src/a.ts"),
+            f("Edit", "src/b.ts"),
+        ];
+        assert_eq!(resumo_do_grupo(&lista), "Leu desconto.ts, rodou 2 comandos, fez 1 busca e editou 2 arquivos");
+        assert_eq!(resumo_do_grupo(&[f("Bash", "ls")]), "Rodou 1 comando");
+        assert_eq!(resumo_do_grupo(&[f("Leu 1 arquivo", ""), f("Rodou 2 comandos", "")]), "Leu 1 arquivo e rodou 2 comandos");
+    }
+
     use super::*;
 
     fn linhas(texto: &str) -> Vec<String> {

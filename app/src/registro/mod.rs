@@ -587,12 +587,11 @@ impl Registro {
     /// núcleo confirma; se ele recusar, a página busca o deck de novo.
     pub(super) fn ligar_imagens(&mut self, ctx: &egui::Context, tarefa: i64, reuniao: api::Reuniao, cartao: usize, imagens: Vec<i64>) {
         let deck = if reuniao.sprint() { self.deck_sprint.as_mut() } else { self.deck_daily.as_mut() };
-        if let Some(deck) = deck {
-            if let Some(c) =
+        if let Some(deck) = deck
+            && let Some(c) =
                 deck.slides.iter_mut().filter(|s| s.tarefa_id == tarefa).filter_map(|s| s.montagem.as_mut()).find_map(|m| m.cartoes.get_mut(cartao))
-            {
-                c.imagens = imagens.clone();
-            }
+        {
+            c.imagens = imagens.clone();
         }
         em_segundo_plano(&self.canal.0, ctx, move || {
             let resultado = api::ligar_imagens(tarefa, &reuniao, cartao, &imagens);
@@ -825,15 +824,15 @@ impl Registro {
                         frase::Clique::AbrirTarefa => acoes.push(Acao::AbrirTarefa { tarefa, agente: None, lousa: false }),
                         frase::Clique::TirarDaDaily => self.tirar_da_daily(ctx, tarefa, chave_nota.clone(), true),
                         frase::Clique::TirarDaSprint => self.tirar_da_sprint(ctx, deck.sprint_id, tarefa, true),
-                        frase::Clique::Remontar(com_agente) => self.remontar(ctx, tarefa, api::Reuniao::do_deck(&deck), com_agente),
+                        frase::Clique::Remontar(com_agente) => self.remontar(ctx, tarefa, api::Reuniao::do_deck(deck), com_agente),
                     }
                 }
                 leitor::Pedido::EditarMontagem(tarefa) => {
                     let Some(s) = deck.slides.iter().find(|s| s.tarefa_id == tarefa) else { continue };
-                    self.abrir_edicao_da_montagem(s, api::Reuniao::do_deck(&deck));
+                    self.abrir_edicao_da_montagem(s, api::Reuniao::do_deck(deck));
                 }
                 leitor::Pedido::SalvarMontagem => self.salvar_montagem(ctx),
-                leitor::Pedido::LigarImagens { tarefa, cartao, imagens } => self.ligar_imagens(ctx, tarefa, api::Reuniao::do_deck(&deck), cartao, imagens),
+                leitor::Pedido::LigarImagens { tarefa, cartao, imagens } => self.ligar_imagens(ctx, tarefa, api::Reuniao::do_deck(deck), cartao, imagens),
                 leitor::Pedido::CancelarMontagem => self.edicao_montagem = None,
                 leitor::Pedido::Imagem { tarefa, anexo, legenda } => self.abrir_visor(ctx, anexo, &legenda, "", tarefa),
                 leitor::Pedido::RenomearAssunto(id, nome) => self.nome_assunto = Some((id, nome)),
