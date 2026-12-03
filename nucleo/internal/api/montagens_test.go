@@ -31,16 +31,18 @@ func TestMontagemSegueATarefaEDesenhaALousaDaReuniao(t *testing.T) {
 	esperarAte(t, "a montagem da nota", func() bool {
 		_, m = pedirComo(t, tokenTela, "GET", srv.URL+"/v1/tarefas/1/montagem", nil)
 		cartoes, _ := m["cartoes"].([]any)
-		return m["origem"] == "simples" && len(cartoes) == 4
+		return m["origem"] == "simples" && len(cartoes) == 5
 	})
-	if m["topico"] != "Nova tela de pedidos" || !strings.HasPrefix(fmt.Sprint(m["frase"]), "A gestão web de cada loja") {
+	if m["topico"] != "Nova tela de pedidos" || !strings.HasPrefix(fmt.Sprint(m["frase"]), "O frete do checkout") {
 		t.Fatalf("montagem: %v", m)
 	}
 	cartoes := m["cartoes"].([]any)
-	if cartoes[2].(map[string]any)["titulo"] != "Como funciona" || cartoes[3].(map[string]any)["titulo"] != "Falta" {
-		t.Errorf("cartões: %v", cartoes)
+	titulos := []string{"O que mudou", "Sintoma e causa", "Como funciona", "Como testei", "Falta"}
+	for i, titulo := range titulos {
+		if cartoes[i].(map[string]any)["titulo"] != titulo {
+			t.Errorf("cartão %d: %v", i, cartoes[i])
+		}
 	}
-
 	// O deck leva a montagem de cada tarefa.
 	_, deck := pedirComo(t, tokenTela, "GET", srv.URL+"/v1/perfis/1/apresentacao?tipo=daily", nil)
 	slides, _ := deck["slides"].([]any)
@@ -74,7 +76,7 @@ func TestMontagemSegueATarefaEDesenhaALousaDaReuniao(t *testing.T) {
 	}
 	elementos := lousa["elementos"].([]any)
 	tarefas, notas, ligacoes, montador, cartao := contar(elementos)
-	if tarefas != 1 || notas != 4 || ligacoes != 4 || montador != len(elementos) || cartao["montagem_de"] != 1.0 || cartao["tarefa_ref"] != 1.0 {
+	if tarefas != 1 || notas != 5 || ligacoes != 5 || montador != len(elementos) || cartao["montagem_de"] != 1.0 || cartao["tarefa_ref"] != 1.0 {
 		t.Fatalf("desenho: %d tarefas, %d notas, %d ligações, %d do montador: %v", tarefas, notas, ligacoes, montador, elementos)
 	}
 	lousaID := int64(lousa["lousa"].(map[string]any)["id"].(float64))
@@ -111,7 +113,7 @@ func TestMontagemSegueATarefaEDesenhaALousaDaReuniao(t *testing.T) {
 		}
 	}
 	tarefas, notas, _, montador, _ = contar(elementos)
-	if seu != 1 || tarefas != 1 || notas != 5 || montador != len(elementos)-1 {
+	if seu != 1 || tarefas != 1 || notas != 6 || montador != len(elementos)-1 {
 		t.Errorf("depois de remontar: %d seus, %d tarefas, %d notas, %d do montador", seu, tarefas, notas, montador)
 	}
 

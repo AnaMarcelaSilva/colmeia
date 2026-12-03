@@ -8,9 +8,9 @@ import (
 )
 
 func entradaDeExemplo() Entrada {
-	return Entrada{TarefaID: 7, Titulo: "Integrar o painel com a gestão web das lojas", Projeto: "loja-web", Estado: "Em revisão",
+	return Entrada{TarefaID: 7, Titulo: "Calcular o frete do checkout por região", Projeto: "loja-web", Estado: "Em revisão",
 		Nota:    formato.ExemploNotaDaily,
-		Imagens: []Imagem{{ID: 41, Nome: "painel-gestao.png", Autor: "agente", Largura: 1600, Altura: 900}, {ID: 40, Nome: "instalador.png", Legenda: "O campo novo", Autor: "voce", Largura: 800, Altura: 1200}},
+		Imagens: []Imagem{{ID: 41, Nome: "checkout-cep.png", Autor: "agente", Largura: 1600, Altura: 900}, {ID: 40, Nome: "faixas.png", Legenda: "A tabela nova de faixas de frete", Autor: "voce", Largura: 800, Altura: 1200}},
 		Feito:   []string{"Claude Code trabalhou 40 min", "Capturou 2 telas"}}
 }
 
@@ -19,38 +19,38 @@ func TestSimplesSaiDaNota(t *testing.T) {
 	if m.Origem != OrigemSimples || m.Base == "" {
 		t.Fatalf("origem/base: %+v", m)
 	}
-	if m.Topico != "Integrar o painel" {
+	if m.Topico != "Calcular o frete do checkout" {
 		t.Errorf("tópico: %q", m.Topico)
 	}
-	if !strings.HasPrefix(m.Frase, "A gestão web de cada loja") {
+	if !strings.HasPrefix(m.Frase, "O frete do checkout") {
 		t.Errorf("frase: %q", m.Frase)
 	}
 	titulos := []string{}
 	for _, c := range m.Cartoes {
 		titulos = append(titulos, c.Titulo)
 	}
-	// Resumo, o fluxo numerado num cartão só, o item solto e o Falta por
-	// último; as duas imagens mostram o fluxo (o painel, o campo novo) e
-	// entram ligadas a ele, não como cartões.
-	quer := []string{"O que mudou", "", "Como funciona", "Falta"}
+	// Resumo, o erro com sintoma e causa, o fluxo numerado num cartão só,
+	// o teste e o Falta por último; as duas imagens mostram o fluxo (o
+	// checkout, a tabela nova) e entram ligadas a ele, não como cartões.
+	quer := []string{"O que mudou", "Sintoma e causa", "Como funciona", "Como testei", "Falta"}
 	if strings.Join(titulos, "|") != strings.Join(quer, "|") {
 		t.Fatalf("cartões: %v", titulos)
 	}
-	if !strings.HasPrefix(m.Cartoes[2].Texto, "1. Campo novo") || !strings.Contains(m.Cartoes[2].Texto, "\n4. No painel") {
+	if !strings.HasPrefix(m.Cartoes[2].Texto, "1. No checkout") || !strings.Contains(m.Cartoes[2].Texto, "\n3. A API") {
 		t.Errorf("fluxo: %q", m.Cartoes[2].Texto)
 	}
 	if got := m.Cartoes[2].Imagens; len(got) != 2 || got[0] != 41 || got[1] != 40 {
 		t.Errorf("imagens ligadas ao fluxo: %v", got)
 	}
-	if !strings.HasPrefix(m.Cartoes[3].Texto, "Falta decidir") {
-		t.Errorf("falta: %q", m.Cartoes[3].Texto)
+	if !strings.HasPrefix(m.Cartoes[4].Texto, "Falta a lista") {
+		t.Errorf("falta: %q", m.Cartoes[4].Texto)
 	}
 }
 
 func TestSimplesSemNotaNuncaFicaVazia(t *testing.T) {
-	e := Entrada{TarefaID: 3, Titulo: "Corrigir o código de barras da balança", Estado: "Esperando você", Feito: []string{"Claude Code trabalhou 12 min", "Está esperando sua resposta."}}
+	e := Entrada{TarefaID: 3, Titulo: "Corrigir a leitura do CEP no cadastro", Estado: "Esperando você", Feito: []string{"Claude Code trabalhou 12 min", "Está esperando sua resposta."}}
 	m := Simples(e)
-	if m.Topico != "Corrigir o código de barras" || m.Frase != "Em andamento, esperando uma resposta." {
+	if m.Topico != "Corrigir a leitura do CEP" || m.Frase != "Em andamento, esperando uma resposta." {
 		t.Errorf("%q %q", m.Topico, m.Frase)
 	}
 	if len(m.Cartoes) != 1 || !strings.Contains(m.Cartoes[0].Texto, "trabalhou 12 min") {

@@ -34,13 +34,19 @@ func Simples(e Entrada) Montagem {
 		m.Cartoes = append(m.Cartoes, Cartao{Titulo: "O que mudou", Texto: cortar(frase, MaxTexto)})
 	}
 	var passos []string
-	var falta []Cartao
+	var falta, testes []Cartao
 	for _, it := range itens {
+		minusculo := strings.ToLower(semMarcador(it))
 		switch {
 		case itemNumerado.MatchString(it):
 			passos = append(passos, strings.TrimSpace(it))
-		case strings.HasPrefix(strings.ToLower(semMarcador(it)), "falta"):
+		case strings.HasPrefix(minusculo, "falta"):
 			falta = append(falta, Cartao{Titulo: "Falta", Texto: cortar(semMarcador(it), MaxTexto)})
+		// Os títulos de sempre, como o montador usa: a reunião tem o mesmo desenho em toda tarefa.
+		case strings.HasPrefix(minusculo, "testad"):
+			testes = append(testes, Cartao{Titulo: "Como testei", Texto: cortar(semMarcador(it), MaxTexto)})
+		case strings.Contains(minusculo, "acontecia porque"):
+			m.Cartoes = append(m.Cartoes, Cartao{Titulo: "Sintoma e causa", Texto: cortar(semMarcador(it), MaxTexto)})
 		default:
 			texto := semMarcador(it)
 			titulo := tituloDoItem(texto)
@@ -54,6 +60,7 @@ func Simples(e Entrada) Montagem {
 	if len(passos) > 0 {
 		m.Cartoes = append(m.Cartoes, Cartao{Titulo: "Como funciona", Texto: cortar(strings.Join(passos, "\n"), MaxTexto)})
 	}
+	m.Cartoes = append(m.Cartoes, testes...)
 	for _, sec := range secoes {
 		var linhas []string
 		for _, it := range sec.itens {
@@ -186,7 +193,7 @@ func semMarkdown(linha string) string {
 }
 
 // tituloDoItem: o item até a primeira vírgula, dois-pontos ou ponto, em
-// até MaxTitulo ("Correção da transferência de comanda").
+// até MaxTitulo ("Correção do desconto do cupom").
 func tituloDoItem(texto string) string {
 	corte := len(texto)
 	for i, r := range texto {
