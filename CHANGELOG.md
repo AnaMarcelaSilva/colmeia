@@ -58,6 +58,7 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e as
 
 ### Corrigido
 
+- **Gerar sprint com IA recusava a proposta inteira por uma descrição longa:** a descrição proposta vira a nota da sprint, mas o limite era 1.000 caracteres e o pedido não dizia isso. Agora vai até o tamanho da nota (4.000), o pedido diz o limite e o formato da nota da sprint (seções em negrito, todos os itens com o estado) e pede para não perder item ao reescrever.
 - **Caixa de mensagem com texto longo:** um texto colado grande vazava da caixa e passava por baixo dos botões. Agora ela cresce até 5 linhas, contando as que quebram pela largura, e rola por dentro.
 - **Pauta da daily em tela cheia:** o nome da tarefa ficava acima do visto e da bolinha; agora ficam na mesma linha.
 - **O microfone abria os comandos falados da abelha:** com o ditado desligado, o microfone da caixa de mensagem abria a janela de comandos falados e voz da abelha. Agora, com o modelo de voz já no computador, ele liga o ditado e já ouve; sem o modelo, abre só a pergunta do ditado (baixar 148 MB), que liga sozinho ao terminar. O mesmo vale no painel da tarefa, onde o microfone agora aparece sempre.

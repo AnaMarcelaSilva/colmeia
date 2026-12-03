@@ -30,7 +30,9 @@ import (
 const (
 	MaxPedido    = 500
 	MaxTitulo    = 120
-	MaxDescricao = 1000
+	// A descrição aceita vira a nota da sprint da tarefa: vai até o tamanho
+	// da nota, que leva a lista da sprint inteira com as seções.
+	MaxDescricao = dados.MaxNota
 	MaxAssuntos  = 12
 	// Do "o que aconteceu" de cada tarefa, só o começo vai no pedido.
 	maxFeito      = 8
@@ -122,7 +124,10 @@ func Instrucoes(pedido string, s Sprint) ([]byte, error) {
 	b.WriteString("\n\nPara cada tarefa, escreva:\n")
 	fmt.Fprintf(&b, "- titulo: o tópico, o nome da coisa em duas a quatro palavras (regra 7), numa linha, até %d caracteres;\n", MaxTitulo)
 	b.WriteString("- descricao: o que ela fala da tarefa na reunião, no estilo acima: a frase do que passou a valer para quem usa e, quando há mais, os itens começando pelo substantivo, o fluxo numerado se é uma integração, e o estado por último (o que falta e de quem depende). ")
-	b.WriteString("O que é novo leva o nome técnico e a tecnologia; nada de arquivo, função, commit, branch ou SQL;\n")
+	b.WriteString("O que é novo leva o nome técnico e a tecnologia; nada de arquivo, função, commit, branch ou SQL. ")
+	b.WriteString("A descrição aceita vira a nota da sprint da tarefa, e o quadro da reunião de sprint é montado dela. " + formato.NotaSprint + " ")
+	b.WriteString("Quando a descrição atual já é uma lista, não perca item nem estado: reorganize e reescreva, mas cada item continua lá. ")
+	fmt.Fprintf(&b, "No máximo %d caracteres por descrição; se não couber, encurte as frases dos itens, nunca tire itens;\n", MaxDescricao)
 	fmt.Fprintf(&b, "- assunto: o grupo da tarefa na reunião (o cliente, o sistema ou o projeto), até %d caracteres; vazio deixa sem assunto. Use no máximo %d assuntos.\n", dados.MaxNomeAssunto, MaxAssuntos)
 	b.WriteString("Não invente nada que não esteja nos dados.\n\n")
 	b.WriteString("Responda SOMENTE com um JSON, sem texto antes ou depois e sem bloco de código, neste formato:\n")
