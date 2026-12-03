@@ -9,7 +9,9 @@ import (
 
 // A montagem simples: sem IA, do que a tarefa já tem. A nota da daily, no
 // formato da reunião, já vem em frase e itens; cada item vira um cartão, os
-// passos numerados viram um cartão só (o fluxo fica junto), o "Falta" vai
+// passos numerados viram um cartão só (o fluxo fica junto), cada seção da
+// nota (uma linha em negrito ou um título, com os itens embaixo) vira um
+// cartão com os itens dela, um por linha, o "Falta" vai
 // por último, as imagens entram na seção que mostram e as que sobram, as
 // mais novas, entram com a legenda. Sem nota, a
 // coluna leva o que aconteceu, para nunca ficar vazia.
@@ -21,10 +23,11 @@ var (
 
 // Simples monta do que há na entrada.
 func Simples(e Entrada) Montagem {
-	m := Montagem{TarefaID: e.TarefaID, Origem: OrigemSimples, Base: Base(e), Topico: topicoDoTitulo(e.Titulo)}
-	frase, itens := partesDaNota(e.Nota)
-	if frase == "" {
-		frase, itens = partesDaNota(e.Descricao)
+	m := Montagem{TarefaID: e.TarefaID, Reuniao: e.Reuniao, Periodo: e.Periodo, Origem: OrigemSimples, Base: Base(e), Topico: topicoDoTitulo(e.Titulo)}
+	maxCartoes, maxTexto := Limites(e)
+	frase, itens, secoes := partesDaNota(e.Nota)
+	if frase == "" && len(itens) == 0 && len(secoes) == 0 {
+		frase, itens, secoes = partesDaNota(e.Descricao)
 	}
 	if frase != "" {
 		m.Frase = cortar(frase, MaxFrase)
@@ -50,6 +53,20 @@ func Simples(e Entrada) Montagem {
 	}
 	if len(passos) > 0 {
 		m.Cartoes = append(m.Cartoes, Cartao{Titulo: "Como funciona", Texto: cortar(strings.Join(passos, "\n"), MaxTexto)})
+	}
+	for _, sec := range secoes {
+		var linhas []string
+		for _, it := range sec.itens {
+			if strings.HasPrefix(strings.ToLower(semMarcador(it)), "falta") {
+				falta = append(falta, Cartao{Titulo: "Falta", Texto: cortar(semMarcador(it), MaxTexto)})
+				continue
+			}
+			linhas = append(linhas, strings.TrimSpace(semMarkdown(it)))
+		}
+		if len(linhas) == 0 {
+			continue
+		}
+		m.Cartoes = append(m.Cartoes, Cartao{Titulo: cortar(sec.titulo, MaxTitulo), Texto: cortar(strings.Join(linhas, "\n"), maxTexto)})
 	}
 	if m.Frase == "" {
 		m.Frase = fraseDoEstado(e)
@@ -84,7 +101,7 @@ func Simples(e Entrada) Montagem {
 		m.Cartoes = append(m.Cartoes, Cartao{Titulo: "Como ficou", Imagem: img.ID, Legenda: cortar(legenda, MaxLegenda)})
 	}
 	m.Cartoes = append(m.Cartoes, falta...)
-	if len(m.Cartoes) > MaxCartoes {
+	if len(m.Cartoes) > maxCartoes {
 		// Ficam o resumo, os primeiros itens e o fim (imagens e Falta).
 		fim := len(falta)
 		for _, c := range m.Cartoes {
@@ -92,7 +109,7 @@ func Simples(e Entrada) Montagem {
 				fim++
 			}
 		}
-		cabem := MaxCartoes - fim
+		cabem := maxCartoes - fim
 		if cabem < 1 {
 			cabem = 1
 		}
@@ -101,13 +118,31 @@ func Simples(e Entrada) Montagem {
 	return m
 }
 
-// partesDaNota separa a frase (a primeira linha que não é item) dos itens.
-func partesDaNota(nota string) (string, []string) {
+// secao é uma seção da nota: o título (a linha em negrito ou o título em
+// markdown) e as linhas embaixo dele.
+type secao struct {
+	titulo string
+	itens  []string
+}
+
+// partesDaNota separa a frase (a primeira linha que não é item nem título),
+// os itens soltos e as seções.
+func partesDaNota(nota string) (string, []string, []secao) {
 	frase := ""
 	var itens []string
+	var secoes []secao
 	for _, linha := range strings.Split(strings.ReplaceAll(nota, "\r\n", "\n"), "\n") {
 		linha = strings.TrimRight(linha, " \t")
 		if strings.TrimSpace(linha) == "" {
+			continue
+		}
+		if titulo, ok := tituloDeSecao(linha); ok {
+			secoes = append(secoes, secao{titulo: titulo})
+			continue
+		}
+		if len(secoes) > 0 {
+			sec := &secoes[len(secoes)-1]
+			sec.itens = append(sec.itens, strings.TrimSpace(linha))
 			continue
 		}
 		if itemDeLista.MatchString(linha) {
@@ -121,7 +156,23 @@ func partesDaNota(nota string) (string, []string) {
 		// Um parágrafo a mais é tratado como item.
 		itens = append(itens, "- "+strings.TrimSpace(linha))
 	}
-	return frase, itens
+	return frase, itens, secoes
+}
+
+// tituloDeSecao: uma linha só em negrito ("**Tributação**") ou um título em
+// markdown ("## Tributação").
+func tituloDeSecao(linha string) (string, bool) {
+	t := strings.TrimSpace(linha)
+	if strings.HasPrefix(t, "#") {
+		titulo := strings.TrimSpace(strings.TrimLeft(t, "#"))
+		return titulo, titulo != ""
+	}
+	if len(t) > 4 && strings.HasPrefix(t, "**") && strings.HasSuffix(t, "**") && strings.Count(t, "**") == 2 {
+		titulo := strings.TrimSpace(strings.Trim(t, "*"))
+		titulo = strings.TrimRight(titulo, ":")
+		return titulo, titulo != ""
+	}
+	return "", false
 }
 
 func semMarcador(item string) string {

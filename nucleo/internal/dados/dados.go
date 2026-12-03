@@ -589,11 +589,20 @@ func migrar(db *sql.DB) error {
 			return fmt.Errorf("preparando as montagens escritas pelo agente: %w", err)
 		}
 	}
+	// Versão 20: uma montagem por tarefa e por reunião (daily e sprint), com
+	// o período; as que havia ficam como da daily, sem período, e são
+	// refeitas na próxima vez.
+	if versao < 20 {
+		if err := migrarMontagens(db, 20); err != nil {
+			return fmt.Errorf("separando as montagens da daily e da sprint: %w", err)
+		}
+	}
 	return nil
 }
 
 // migrarMontagens leva a tabela montagens à `versao` (17: a origem 'sua'
-// entra no CHECK; 19: a 'agente'). Como em migrarComandos, a tabela é refeita numa transação com as
+// entra no CHECK; 19: a 'agente'; 20: a reunião e o período na chave). A
+// tabela é sempre refeita com as colunas de hoje. Como em migrarComandos, a tabela é refeita numa transação com as
 // chaves estrangeiras desligadas só durante a troca; o que já estava gravado
 // continua.
 func migrarMontagens(db *sql.DB, versao int) error {
@@ -607,7 +616,7 @@ func migrarMontagens(db *sql.DB, versao int) error {
 	if err := conn.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'montagens'`).Scan(&definicao); err != nil {
 		return err
 	}
-	if strings.Contains(definicao, "'agente'") {
+	if strings.Contains(definicao, "reuniao") {
 		// Banco novo: a tabela já nasceu assim.
 		_, err := conn.ExecContext(ctx, `PRAGMA user_version = `+strconv.Itoa(versao))
 		return err
@@ -726,7 +735,7 @@ func migrarComandos(db *sql.DB) error {
 	if err := conn.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'comandos'`).Scan(&definicao); err != nil {
 		return err
 	}
-	if strings.Contains(definicao, "'agente'") {
+	if strings.Contains(definicao, "reuniao") {
 		// Banco novo: a tabela já nasceu assim.
 		_, err := conn.ExecContext(ctx, `PRAGMA user_version = 14`)
 		return err

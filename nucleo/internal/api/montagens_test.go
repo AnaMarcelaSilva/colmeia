@@ -164,7 +164,7 @@ func TestMontagemSegueATarefaEDesenhaALousaDaReuniao(t *testing.T) {
 	// O agente pede a montagem da tarefa dele; a tela, não por essa rota.
 	pedirComo(t, tokenTela, "POST", srv.URL+"/v1/tarefas/1/agentes", map[string]string{"ferramenta": "claude", "papel": "dev"})
 	token := lerArquivo(servidor.DirCanal + "/agentes/1.token")
-	if status, r := pedirComo(t, token, "POST", srv.URL+"/v1/agente/montagem", nil); status != http.StatusOK || r["montando"] != true {
+	if status, r := pedirComo(t, token, "POST", srv.URL+"/v1/agente/montagem", map[string]string{"reuniao": "daily"}); status != http.StatusOK || r["montando"] != true {
 		t.Errorf("agente: %d %v", status, r)
 	}
 	if status, _ := pedirComo(t, tokenTela, "POST", srv.URL+"/v1/agente/montagem", nil); status != http.StatusUnauthorized {
@@ -291,10 +291,10 @@ func TestMontagemSuaSoSaiNoRemontar(t *testing.T) {
 
 	// A tarefa muda (a nota do dia): a simples refaria a montagem, mas a sua fica.
 	pedirComo(t, tokenTela, "PUT", srv.URL+"/v1/tarefas/1/notas", map[string]string{"tipo": "daily", "periodo": hoje(), "texto": formato.ExemploNotaDaily})
-	if _, err := servidor.montarSimples(1, true, true); err != nil {
+	if _, err := servidor.montarSimples(1, alvoDaDaily(), true, true); err != nil {
 		t.Fatal(err)
 	}
-	servidor.montarComIA(1)
+	servidor.montarComIA(1, alvoDaDaily())
 	time.Sleep(100 * time.Millisecond)
 	if _, lida := pedirComo(t, tokenTela, "GET", srv.URL+"/v1/tarefas/1/montagem", nil); lida["origem"] != "sua" || lida["frase"] != m["frase"] {
 		t.Fatalf("a montagem automática trocou a sua: %v", lida)
@@ -345,7 +345,7 @@ func TestLigarImagensAoCartaoMantemAOrigem(t *testing.T) {
 		t.Fatalf("anexar: %d %v", status, anexo)
 	}
 	imagem := int64(anexo["id"].(float64))
-	m, err := servidor.montarSimples(1, false, false)
+	m, err := servidor.montarSimples(1, alvoDaDaily(), false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +378,7 @@ func TestLigarImagensAoCartaoMantemAOrigem(t *testing.T) {
 
 	// A nota muda e a simples refaz a montagem: a ligação continua no cartão de mesmo título.
 	pedirComo(t, tokenTela, "PUT", srv.URL+"/v1/tarefas/1/notas", map[string]string{"tipo": "daily", "periodo": hoje(), "texto": formato.ExemploNotaDaily + "\n"})
-	m, err = servidor.montarSimples(1, false, false)
+	m, err = servidor.montarSimples(1, alvoDaDaily(), false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,8 +407,8 @@ func TestAgenteEscreveOQuadroDaReuniao(t *testing.T) {
 	pedirComo(t, tokenTela, "POST", srv.URL+"/v1/tarefas/1/agentes", map[string]string{"ferramenta": "claude", "papel": "dev"})
 	token := lerArquivo(servidor.DirCanal + "/agentes/1.token")
 
-	if status, m := pedirComo(t, token, "GET", srv.URL+"/v1/agente/montagem", nil); status != http.StatusOK || m["origem"] != "simples" {
-		t.Fatalf("ler o quadro: %d %v", status, m)
+	if status, r := pedirComo(t, token, "GET", srv.URL+"/v1/agente/montagem?reuniao=daily", nil); status != http.StatusOK || len(r["quadros"].([]any)) != 1 || r["quadros"].([]any)[0].(map[string]any)["origem"] != "simples" {
+		t.Fatalf("ler o quadro: %d %v", status, r)
 	}
 	status, m := pedirComo(t, token, "PUT", srv.URL+"/v1/agente/montagem", map[string]any{
 		"topico": "Pedidos por loja", "frase": "A tela de pedidos já filtra por loja.",
@@ -427,18 +427,22 @@ func TestAgenteEscreveOQuadroDaReuniao(t *testing.T) {
 
 	// A nota muda: a simples e o montador passam pelo quadro do agente.
 	pedirComo(t, tokenTela, "PUT", srv.URL+"/v1/tarefas/1/notas", map[string]string{"tipo": "daily", "periodo": hoje(), "texto": formato.ExemploNotaDaily})
-	if _, err := servidor.montarSimples(1, true, true); err != nil {
+	if _, err := servidor.montarSimples(1, alvoDaDaily(), true, true); err != nil {
 		t.Fatal(err)
 	}
-	servidor.montarComIA(1)
+	servidor.montarComIA(1, alvoDaDaily())
 	time.Sleep(100 * time.Millisecond)
 	if _, lida := pedirComo(t, tokenTela, "GET", srv.URL+"/v1/tarefas/1/montagem", nil); lida["origem"] != "agente" || lida["topico"] != "Pedidos por loja" {
 		t.Fatalf("a montagem automática trocou a do agente: %v", lida)
 	}
 
 	// O montar pedido pelo agente refaz da nota agora e responde o quadro.
-	status, r := pedirComo(t, token, "POST", srv.URL+"/v1/agente/montagem", nil)
-	refeita, _ := r["montagem"].(map[string]any)
+	status, r := pedirComo(t, token, "POST", srv.URL+"/v1/agente/montagem", map[string]string{"reuniao": "daily"})
+	quadros, _ := r["quadros"].([]any)
+	var refeita map[string]any
+	if len(quadros) == 1 {
+		refeita, _ = quadros[0].(map[string]any)
+	}
 	if status != http.StatusOK || refeita["origem"] != "simples" || refeita["frase"] == "" {
 		t.Fatalf("montar pelo agente: %d %v", status, r)
 	}
@@ -447,16 +451,16 @@ func TestAgenteEscreveOQuadroDaReuniao(t *testing.T) {
 	// muda de estado por um instante, daí a espera); a nota mudando com a
 	// tarefa em andamento, o simples novo entra na hora.
 	esperarAte(t, "a do montador ficar sem mudança", func() bool {
-		e, perfil, err := servidor.entradaDaTarefa(t.Context(), 1)
+		e, perfil, err := servidor.entradaDaTarefa(t.Context(), 1, alvoDaDaily())
 		if err != nil {
 			t.Fatal(err)
 		}
-		doMontador := montagem.Montagem{TarefaID: 1, Topico: "Do montador", Frase: "Feita pela IA.", Origem: montagem.OrigemMontador, Base: montagem.Base(e),
+		doMontador := montagem.Montagem{TarefaID: 1, Reuniao: "daily", Periodo: hoje(), Topico: "Do montador", Frase: "Feita pela IA.", Origem: montagem.OrigemMontador, Base: montagem.Base(e),
 			Cartoes: []montagem.Cartao{{Titulo: "Resumo", Texto: "Antes da nota nova."}}}
 		if _, err := servidor.guardarMontagem(t.Context(), perfil, doMontador, false, false); err != nil {
 			t.Fatal(err)
 		}
-		lida, err := servidor.montarSimples(1, false, false)
+		lida, err := servidor.montarSimples(1, alvoDaDaily(), false, false)
 		return err == nil && lida.Origem == montagem.OrigemMontador
 	})
 	pedirComo(t, tokenTela, "PUT", srv.URL+"/v1/tarefas/1/notas", map[string]string{"tipo": "daily", "periodo": hoje(), "texto": "A lista de pedidos filtra por loja.\n- Falta o filtro por data."})
@@ -464,4 +468,75 @@ func TestAgenteEscreveOQuadroDaReuniao(t *testing.T) {
 		_, lida := pedirComo(t, tokenTela, "GET", srv.URL+"/v1/tarefas/1/montagem", nil)
 		return lida["origem"] == "simples" && lida["frase"] == "A lista de pedidos filtra por loja."
 	})
+}
+
+// A daily e a sprint têm cada uma o seu quadro: o da daily sai da nota da
+// daily, o da sprint da nota da sprint, com uma seção por linha em negrito e
+// todos os itens dela. A lousa da sprint desenha o quadro da sprint. O
+// agente lê os dois de uma vez e escreve o de uma reunião só.
+func TestQuadroDaSprintSaiDaNotaDaSprint(t *testing.T) {
+	esperaSimples, esperaMontador, esperaNota := EsperaSimples, EsperaMontador, EsperaNota
+	EsperaSimples, EsperaMontador, EsperaNota = 10*time.Millisecond, time.Hour, time.Hour
+	t.Cleanup(func() { EsperaSimples, EsperaMontador, EsperaNota = esperaSimples, esperaMontador, esperaNota })
+	srv, servidor := servidorComAgentes(t)
+	montarTarefas(t, srv.URL)
+	pedirComo(t, tokenTela, "PATCH", srv.URL+"/v1/tarefas/1", map[string]string{"coluna": "trabalhando"})
+	_, sprints := pedirComo(t, tokenTela, "GET", srv.URL+"/v1/perfis/1/sprints", nil)
+	atual := sprints["sprints"].([]any)[0].(map[string]any)
+	periodo := atual["inicio"].(string) + ".." + atual["fim"].(string)
+
+	pedirComo(t, tokenTela, "PUT", srv.URL+"/v1/tarefas/1/notas", map[string]string{"tipo": "daily", "periodo": hoje(), "texto": "Hoje a lista de pedidos ganhou o filtro por data."})
+	pedirComo(t, tokenTela, "PUT", srv.URL+"/v1/tarefas/1/notas", map[string]string{"tipo": "sprint", "periodo": periodo, "texto": "A tela de pedidos filtra por loja, status e data.\n\n" +
+		"**Filtros**\n1. ✅ Filtro por loja\n2. ✅ Filtro por status\n3. ✅ Filtro por data\n\n**Lista**\n4. ✅ Paginação\n5. ➖ Exportar fica para depois, decidido com o time\n- Falta validar com o cliente."})
+
+	_, daily := pedirComo(t, tokenTela, "GET", srv.URL+"/v1/tarefas/1/montagem", nil)
+	if daily["reuniao"] != "daily" || daily["frase"] != "Hoje a lista de pedidos ganhou o filtro por data." {
+		t.Fatalf("quadro da daily: %v", daily)
+	}
+	var sprint map[string]any
+	esperarAte(t, "o quadro da sprint", func() bool {
+		_, sprint = pedirComo(t, tokenTela, "GET", srv.URL+"/v1/tarefas/1/montagem?reuniao=sprint", nil)
+		return sprint["frase"] == "A tela de pedidos filtra por loja, status e data."
+	})
+	var titulos []string
+	for _, c := range sprint["cartoes"].([]any) {
+		titulos = append(titulos, fmt.Sprint(c.(map[string]any)["titulo"]))
+	}
+	if sprint["reuniao"] != "sprint" || sprint["periodo"] != periodo || strings.Join(titulos, "|") != "O que mudou|Filtros|Lista|Falta" {
+		t.Fatalf("quadro da sprint: %v", sprint)
+	}
+	if texto := sprint["cartoes"].([]any)[1].(map[string]any)["texto"]; texto != "1. ✅ Filtro por loja\n2. ✅ Filtro por status\n3. ✅ Filtro por data" {
+		t.Errorf("seção da sprint: %q", texto)
+	}
+
+	// A lousa da sprint desenha o quadro da sprint.
+	_, lousa := pedirComo(t, tokenTela, "POST", fmt.Sprintf("%s/v1/sprints/%v/lousa", srv.URL, sprints["atual"]), nil)
+	achou := false
+	for _, e := range lousa["elementos"].([]any) {
+		if el := e.(map[string]any); el["tipo"] == "nota" && el["titulo"] == "Filtros" {
+			achou = true
+		}
+	}
+	if !achou {
+		t.Errorf("a lousa da sprint não tem a seção da nota da sprint: %v", lousa["elementos"])
+	}
+
+	// O agente lê os dois quadros; escreve só o da sprint.
+	pedirComo(t, tokenTela, "POST", srv.URL+"/v1/tarefas/1/agentes", map[string]string{"ferramenta": "claude", "papel": "dev"})
+	token := lerArquivo(servidor.DirCanal + "/agentes/1.token")
+	_, r := pedirComo(t, token, "GET", srv.URL+"/v1/agente/montagem", nil)
+	if quadros, _ := r["quadros"].([]any); len(quadros) != 2 || quadros[0].(map[string]any)["reuniao"] != "daily" || quadros[1].(map[string]any)["reuniao"] != "sprint" {
+		t.Fatalf("o agente lendo os quadros: %v", r)
+	}
+	status, escrito := pedirComo(t, token, "PUT", srv.URL+"/v1/agente/montagem", map[string]any{"reuniao": "sprint",
+		"cartoes": []map[string]string{{"titulo": "Filtros", "texto": "- ✅ Loja\n- ✅ Status\n- ⏳ Data"}}})
+	if status != http.StatusOK || escrito["origem"] != "agente" || escrito["reuniao"] != "sprint" {
+		t.Fatalf("o agente escrevendo a sprint: %d %v", status, escrito)
+	}
+	if _, d := pedirComo(t, tokenTela, "GET", srv.URL+"/v1/tarefas/1/montagem?reuniao=daily", nil); d["origem"] == "agente" {
+		t.Error("escrever o quadro da sprint mudou o da daily")
+	}
+	if status, _ := pedirComo(t, token, "GET", srv.URL+"/v1/agente/montagem?reuniao=semana", nil); status != http.StatusBadRequest {
+		t.Errorf("reunião desconhecida: %d", status)
+	}
 }

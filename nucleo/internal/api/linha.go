@@ -471,7 +471,7 @@ func (s *Servidor) montarDeckDe(r *http.Request, perfil int64, tipo string) (lin
 		return linha.Deck{}, err
 	}
 	deck.CompletarLousas(lousas)
-	montagens, err := s.Banco.MontagensDasTarefas(r.Context(), ids)
+	montagens, err := s.Banco.MontagensDasTarefas(r.Context(), ids, tipo, deck.ChaveNota)
 	if err != nil {
 		return linha.Deck{}, err
 	}
@@ -480,7 +480,7 @@ func (s *Servidor) montarDeckDe(r *http.Request, perfil int64, tipo string) (lin
 		if _, ok := montagens[sl.TarefaID]; ok || sl.Removida {
 			continue
 		}
-		if m, err := s.montagemDaTarefa(r.Context(), sl.TarefaID); err == nil {
+		if m, err := s.montagemDaTarefa(r.Context(), sl.TarefaID, alvo{Reuniao: tipo, Periodo: deck.ChaveNota}); err == nil {
 			if g, err := guardada(m); err == nil {
 				montagens[sl.TarefaID] = g
 			}

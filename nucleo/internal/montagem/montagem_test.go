@@ -110,7 +110,7 @@ func TestInstrucoesLevamOEstiloESoOsDados(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(b)
-	for _, trecho := range []string{formato.Estilo[:40], "<tarefa>", `"nota_da_daily"`, `"imagens"`, "SOMENTE com um JSON", "Falta"} {
+	for _, trecho := range []string{formato.Estilo[:40], "<tarefa>", `"nota"`, `"imagens"`, "SOMENTE com um JSON", "Falta"} {
 		if !strings.Contains(s, trecho) {
 			t.Errorf("faltou %q", trecho)
 		}
@@ -209,5 +209,40 @@ func TestRemontarHerdaAsImagensLigadasPeloTitulo(t *testing.T) {
 	HerdarImagens(&nova, antiga, func(int64) bool { return true })
 	if got := nova.Cartoes[0].Imagens; len(got) != 1 || got[0] != 40 {
 		t.Errorf("trocou a escolha do montador: %v", got)
+	}
+}
+
+// Na sprint, a nota é a lista da sprint inteira com seções: cada seção vira
+// um cartão com os itens dela, todos, e o Falta vai por último.
+func TestSimplesDaSprintFazUmCartaoPorSecao(t *testing.T) {
+	nota := "A loja passa a mandar os impostos de cada item como a nota.\n\n" +
+		"**Antes da lista**\n- ✅ Testes da exportação num banco igual ao do ERP.\n- ✅ Tipo do pagamento com o código certo.\n\n" +
+		"**Tributação**\n1. ✅ Colunas novas do imposto, lidas da nota\n2. ✅ PIS e COFINS em valor\n\n" +
+		"## Outras diferenças\n3. ✅ Data da venda que passa da meia-noite\n4. ➖ Código do Pix fica vazio, decidido com o time\n" +
+		"- Falta a versão nova para validar numa loja.\n"
+	e := Entrada{TarefaID: 7, Titulo: "Impostos na exportação", Reuniao: "sprint", Periodo: "2026-11-26..2026-12-05", Nota: nota}
+	m := Simples(e)
+	var titulos []string
+	for _, c := range m.Cartoes {
+		titulos = append(titulos, c.Titulo)
+	}
+	if strings.Join(titulos, "|") != "O que mudou|Antes da lista|Tributação|Outras diferenças|Falta" {
+		t.Fatalf("cartões: %q", titulos)
+	}
+	if m.Cartoes[2].Texto != "1. ✅ Colunas novas do imposto, lidas da nota\n2. ✅ PIS e COFINS em valor" {
+		t.Errorf("seção: %q", m.Cartoes[2].Texto)
+	}
+	if !strings.Contains(m.Cartoes[3].Texto, "4. ➖ Código do Pix") || strings.Contains(m.Cartoes[3].Texto, "Falta") {
+		t.Errorf("outras: %q", m.Cartoes[3].Texto)
+	}
+	if m.Reuniao != "sprint" || m.Periodo != e.Periodo || m.Frase != "A loja passa a mandar os impostos de cada item como a nota." {
+		t.Errorf("montagem: %+v", m)
+	}
+	if cartoes, texto := Limites(e); cartoes != MaxCartoesSprint || texto != MaxTextoSecao {
+		t.Errorf("limites da sprint: %d %d", cartoes, texto)
+	}
+	pedido, _ := Instrucoes(e)
+	if !strings.Contains(string(pedido), "reunião de sprint") || !strings.Contains(string(pedido), "cada item da nota tem de aparecer") {
+		t.Error("o pedido da sprint não diz para passar por todos os itens")
 	}
 }

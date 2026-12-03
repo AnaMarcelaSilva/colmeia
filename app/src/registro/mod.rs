@@ -214,16 +214,19 @@ enum Resposta {
     /// A montagem de uma tarefa refeita a pedido (a página busca de novo).
     Remontada {
         com_agente: bool,
+        reuniao: api::Reuniao,
         resultado: Result<api::Montagem, String>,
     },
     /// A frase e os cartões que você escreveu foram gravados (ou não).
     MontagemSalva {
         tarefa: i64,
+        reuniao: api::Reuniao,
         resultado: Result<api::Montagem, String>,
     },
     /// A resposta de ligar ou desligar imagens de um cartão.
     ImagensLigadas {
         tarefa: i64,
+        reuniao: api::Reuniao,
         resultado: Result<api::Montagem, String>,
     },
 }
@@ -241,6 +244,8 @@ pub(super) struct EdicaoTexto {
 /// A frase e os cartões de uma tarefa em edição no painel do leitor.
 pub(super) struct EdicaoMontagem {
     pub tarefa: i64,
+    /// A reunião do quadro em edição (o da daily ou o da sprint).
+    pub reuniao: api::Reuniao,
     pub topico: String,
     pub frase: String,
     /// (título, texto, imagens ligadas) de cada cartão de texto; os de
@@ -537,7 +542,7 @@ impl Registro {
     /// montador roda em seguida). A página busca o deck quando o núcleo responder.
     /// Abre a frase e os cartões da tarefa para escrever: começa do que
     /// a montagem tem (ou da nota, sem montagem).
-    fn abrir_edicao_da_montagem(&mut self, s: &api::Slide) {
+    fn abrir_edicao_da_montagem(&mut self, s: &api::Slide, reuniao: api::Reuniao) {
         let topico = leitor::topico(s).to_string();
         let frase = leitor::frase_do(s);
         let mut cartoes: Vec<(String, String, Vec<i64>)> = match &s.montagem {
@@ -548,18 +553,14 @@ impl Registro {
             cartoes.push(("Nota".into(), s.nota.trim().to_string(), Vec::new()));
         }
         self.composicao = Default::default();
-        self.edicao_montagem = Some(EdicaoMontagem { tarefa: s.tarefa_id, topico, frase, cartoes, salvando: false, focar: true, aviso: None });
+        self.edicao_montagem = Some(EdicaoMontagem { tarefa: s.tarefa_id, reuniao, topico, frase, cartoes, salvando: false, focar: true, aviso: None });
     }
 
     /// Grava a frase e os cartões escritos; os cartões de imagem da montagem
     /// atual seguem junto, para a galeria não perder a legenda.
     pub(super) fn salvar_montagem(&mut self, ctx: &egui::Context) {
         let Some(e) = self.edicao_montagem.as_mut().filter(|e| !e.salvando) else { return };
-        let deck = if self.deck_daily.as_ref().is_some_and(|d| d.slides.iter().any(|s| s.tarefa_id == e.tarefa)) {
-            self.deck_daily.as_ref()
-        } else {
-            self.deck_sprint.as_ref()
-        };
+        let deck = if e.reuniao.sprint() { self.deck_sprint.as_ref() } else { self.deck_daily.as_ref() };
         let mut cartoes: Vec<api::Cartao> = e
             .cartoes
             .iter()
@@ -575,28 +576,47 @@ impl Registro {
         }
         e.salvando = true;
         e.aviso = None;
-        let (tarefa, topico, frase) = (e.tarefa, e.topico.trim().to_string(), e.frase.trim().to_string());
-        em_segundo_plano(&self.canal.0, ctx, move || Resposta::MontagemSalva { tarefa, resultado: api::gravar_montagem(tarefa, &topico, &frase, &cartoes) });
+        let (tarefa, reuniao, topico, frase) = (e.tarefa, e.reuniao.clone(), e.topico.trim().to_string(), e.frase.trim().to_string());
+        em_segundo_plano(&self.canal.0, ctx, move || {
+            let resultado = api::gravar_montagem(tarefa, &reuniao, &topico, &frase, &cartoes);
+            Resposta::MontagemSalva { tarefa, reuniao, resultado }
+        });
     }
 
     /// Liga (ou desliga) imagens a um cartão. A tela muda na hora e o
     /// núcleo confirma; se ele recusar, a página busca o deck de novo.
-    pub(super) fn ligar_imagens(&mut self, ctx: &egui::Context, tarefa: i64, cartao: usize, imagens: Vec<i64>) {
-        for deck in [self.deck_daily.as_mut(), self.deck_sprint.as_mut()].into_iter().flatten() {
+    pub(super) fn ligar_imagens(&mut self, ctx: &egui::Context, tarefa: i64, reuniao: api::Reuniao, cartao: usize, imagens: Vec<i64>) {
+        let deck = if reuniao.sprint() { self.deck_sprint.as_mut() } else { self.deck_daily.as_mut() };
+        if let Some(deck) = deck {
             if let Some(c) =
                 deck.slides.iter_mut().filter(|s| s.tarefa_id == tarefa).filter_map(|s| s.montagem.as_mut()).find_map(|m| m.cartoes.get_mut(cartao))
             {
                 c.imagens = imagens.clone();
             }
         }
-        em_segundo_plano(&self.canal.0, ctx, move || Resposta::ImagensLigadas { tarefa, resultado: api::ligar_imagens(tarefa, cartao, &imagens) });
+        em_segundo_plano(&self.canal.0, ctx, move || {
+            let resultado = api::ligar_imagens(tarefa, &reuniao, cartao, &imagens);
+            Resposta::ImagensLigadas { tarefa, reuniao, resultado }
+        });
     }
 
-    pub(super) fn remontar(&mut self, ctx: &egui::Context, tarefa: i64, com_agente: bool) {
+    /// Busca de novo o deck da reunião (o da daily ou o da sprint).
+    fn pedir_da_reuniao(&mut self, ctx: &egui::Context, reuniao: &api::Reuniao) {
+        if reuniao.sprint() {
+            self.pedir_sprint(ctx);
+        } else {
+            self.pedir_daily(ctx);
+        }
+    }
+
+    pub(super) fn remontar(&mut self, ctx: &egui::Context, tarefa: i64, reuniao: api::Reuniao, com_agente: bool) {
         if com_agente {
             self.montando.insert(tarefa);
         }
-        em_segundo_plano(&self.canal.0, ctx, move || Resposta::Remontada { com_agente, resultado: api::remontar(tarefa, com_agente) });
+        em_segundo_plano(&self.canal.0, ctx, move || {
+            let resultado = api::remontar(tarefa, &reuniao, com_agente);
+            Resposta::Remontada { com_agente, reuniao, resultado }
+        });
     }
 
     /// Ctrl+Shift+D: a página da daily com o texto aberto e em foco.
@@ -805,15 +825,15 @@ impl Registro {
                         frase::Clique::AbrirTarefa => acoes.push(Acao::AbrirTarefa { tarefa, agente: None, lousa: false }),
                         frase::Clique::TirarDaDaily => self.tirar_da_daily(ctx, tarefa, chave_nota.clone(), true),
                         frase::Clique::TirarDaSprint => self.tirar_da_sprint(ctx, deck.sprint_id, tarefa, true),
-                        frase::Clique::Remontar(com_agente) => self.remontar(ctx, tarefa, com_agente),
+                        frase::Clique::Remontar(com_agente) => self.remontar(ctx, tarefa, api::Reuniao::do_deck(&deck), com_agente),
                     }
                 }
                 leitor::Pedido::EditarMontagem(tarefa) => {
                     let Some(s) = deck.slides.iter().find(|s| s.tarefa_id == tarefa) else { continue };
-                    self.abrir_edicao_da_montagem(s);
+                    self.abrir_edicao_da_montagem(s, api::Reuniao::do_deck(&deck));
                 }
                 leitor::Pedido::SalvarMontagem => self.salvar_montagem(ctx),
-                leitor::Pedido::LigarImagens { tarefa, cartao, imagens } => self.ligar_imagens(ctx, tarefa, cartao, imagens),
+                leitor::Pedido::LigarImagens { tarefa, cartao, imagens } => self.ligar_imagens(ctx, tarefa, api::Reuniao::do_deck(&deck), cartao, imagens),
                 leitor::Pedido::CancelarMontagem => self.edicao_montagem = None,
                 leitor::Pedido::Imagem { tarefa, anexo, legenda } => self.abrir_visor(ctx, anexo, &legenda, "", tarefa),
                 leitor::Pedido::RenomearAssunto(id, nome) => self.nome_assunto = Some((id, nome)),
@@ -1405,37 +1425,35 @@ impl Registro {
                     Err(e) => acoes.push(Acao::Avisar(TipoAviso::Erro, format!("Não consegui mudar os assuntos: {e}"))),
                 },
                 Resposta::PaginaTarefa { tarefa, primeira, resultado } => self.receber_da_tarefa(tarefa, primeira, resultado),
-                Resposta::MontagemSalva { tarefa, resultado } => {
+                Resposta::MontagemSalva { tarefa, reuniao, resultado } => {
                     let Some(e) = self.edicao_montagem.as_mut().filter(|e| e.tarefa == tarefa) else { continue };
                     e.salvando = false;
                     match resultado {
                         Ok(_) => {
                             self.edicao_montagem = None;
                             acoes.push(Acao::Avisar(TipoAviso::Neutro, "Texto salvo".into()));
-                            self.pedir_daily(ctx);
+                            self.pedir_da_reuniao(ctx, &reuniao);
                         }
                         Err(erro) => e.aviso = Some(format!("Não consegui salvar: {erro}")),
                     }
                 }
-                Resposta::ImagensLigadas { tarefa, resultado } => match resultado {
+                Resposta::ImagensLigadas { tarefa, reuniao, resultado } => match resultado {
                     Ok(m) => {
-                        for deck in [self.deck_daily.as_mut(), self.deck_sprint.as_mut()].into_iter().flatten() {
-                            for s in deck.slides.iter_mut().filter(|s| s.tarefa_id == tarefa) {
-                                s.montagem = Some(m.clone());
-                            }
+                        let deck = if reuniao.sprint() { self.deck_sprint.as_mut() } else { self.deck_daily.as_mut() };
+                        for s in deck.into_iter().flat_map(|d| d.slides.iter_mut()).filter(|s| s.tarefa_id == tarefa) {
+                            s.montagem = Some(m.clone());
                         }
                     }
                     Err(erro) => {
                         acoes.push(Acao::Avisar(TipoAviso::Erro, format!("Não consegui ligar a imagem: {erro}")));
-                        self.pedir_daily(ctx);
-                        self.pedir_sprint(ctx);
+                        self.pedir_da_reuniao(ctx, &reuniao);
                     }
                 },
-                Resposta::Remontada { com_agente, resultado } => match resultado {
+                Resposta::Remontada { com_agente, reuniao, resultado } => match resultado {
                     Ok(_) => {
                         let texto = if com_agente { "Montagem refeita; o montador com IA termina em instantes" } else { "Montagem refeita" };
                         acoes.push(Acao::Avisar(TipoAviso::Neutro, texto.into()));
-                        self.pedir_daily(ctx);
+                        self.pedir_da_reuniao(ctx, &reuniao);
                     }
                     Err(e) => acoes.push(Acao::Avisar(TipoAviso::Erro, format!("Não consegui remontar: {e}"))),
                 },

@@ -47,8 +47,8 @@ type montagens struct {
 	// (a página e a lousa da reunião): pedidos ao mesmo tempo não montam a
 	// mesma tarefa duas vezes.
 	montando   sync.Mutex
-	simples    map[int64]*time.Timer
-	montador   map[int64]*time.Timer
+	simples    map[chaveMontagem]*time.Timer
+	montador   map[chaveMontagem]*time.Timer
 	perfil     map[int64]int64
 	gerando    bool
 	encerrando bool
@@ -56,8 +56,8 @@ type montagens struct {
 }
 
 func (m *montagens) iniciar() {
-	m.simples = map[int64]*time.Timer{}
-	m.montador = map[int64]*time.Timer{}
+	m.simples = map[chaveMontagem]*time.Timer{}
+	m.montador = map[chaveMontagem]*time.Timer{}
 	m.perfil = map[int64]int64{}
 }
 
@@ -93,10 +93,22 @@ func (m *montagens) rodar(trabalho func()) {
 func (s *Servidor) aoGravarParaMontagem(e dados.Evento) {
 	switch e.Tipo {
 	case "nota.atualizada":
-		// A nota é o que a reunião mostra: a montagem sai logo, com a
-		// tarefa em andamento ou não, sem o tempo quieto de sempre.
-		if e.Escopo.Tarefa != 0 {
-			s.agendarMontagemEm(e.Escopo.Perfil, e.Escopo.Tarefa, EsperaNota)
+		// A nota é o que a reunião mostra: a montagem da reunião dela sai
+		// logo, com a tarefa em andamento ou não, sem o tempo quieto de
+		// sempre. A nota da daily muda o quadro da daily; a da sprint, o
+		// da sprint.
+		if e.Escopo.Tarefa == 0 {
+			return
+		}
+		var nota struct {
+			Tipo    string `json:"tipo"`
+			Periodo string `json:"periodo"`
+		}
+		json.Unmarshal(e.Dados, &nota)
+		if dados.ReuniaoValida(nota.Tipo) && nota.Periodo != "" {
+			s.agendarMontagemEm(e.Escopo.Perfil, e.Escopo.Tarefa, alvo{Reuniao: nota.Tipo, Periodo: nota.Periodo}, EsperaNota)
+		} else {
+			s.agendarMontagem(e.Escopo.Perfil, e.Escopo.Tarefa, false)
 		}
 	case "anexo.adicionado", "anexo.removido", "tarefa.atualizada", "tarefa.transferida",
 		"tarefa.virou_tarefa", "lousa.agente", "agente.terminou", "pedido.respondido":
@@ -113,18 +125,80 @@ func (s *Servidor) aoGravarParaMontagem(e dados.Evento) {
 // reunião). Não é falha: a montagem automática só deixa de rodar.
 var errConversaNaReuniao = dados.ErrInvalido{Motivo: "uma conversa solta não vai para a reunião; transforme-a em tarefa antes"}
 
-// agendarMontagem marca a tarefa: a simples sai logo, a com IA depois do
-// tempo quieto (ou já, com `agora`).
+// alvo é a reunião de uma montagem (daily ou sprint) e o período dela: o
+// dia (AAAA-MM-DD) ou a sprint (AAAA-MM-DD..AAAA-MM-DD). Cada tarefa tem
+// uma montagem por reunião (decisão 0028).
+type alvo struct {
+	Reuniao string
+	Periodo string
+}
+
+type chaveMontagem struct {
+	tarefa int64
+	alvo   alvo
+}
+
+// alvoDaDaily é a daily de hoje.
+func alvoDaDaily() alvo { return alvo{Reuniao: "daily", Periodo: hoje()} }
+
+// alvosAtuais: a daily de hoje e, se o perfil tem, a sprint atual.
+func (s *Servidor) alvosAtuais(ctx context.Context, perfil int64) []alvo {
+	alvos := []alvo{alvoDaDaily()}
+	if a, ok := s.alvoDaSprintAtual(ctx, perfil); ok {
+		alvos = append(alvos, a)
+	}
+	return alvos
+}
+
+func (s *Servidor) alvoDaSprintAtual(ctx context.Context, perfil int64) (alvo, bool) {
+	sp, err := s.Banco.SprintAtual(ctx, perfil, hoje())
+	if err != nil {
+		return alvo{}, false
+	}
+	return alvo{Reuniao: "sprint", Periodo: sp.ChaveNota()}, true
+}
+
+// alvoPedido lê a reunião e o período pedidos: sem reunião, a daily de
+// hoje; a sprint sem período é a sprint atual.
+func (s *Servidor) alvoPedido(ctx context.Context, perfil int64, reuniao, periodo string) (alvo, error) {
+	switch reuniao {
+	case "", "daily":
+		if periodo == "" {
+			return alvoDaDaily(), nil
+		}
+		return alvo{Reuniao: "daily", Periodo: periodo}, nil
+	case "sprint":
+		if periodo != "" {
+			return alvo{Reuniao: "sprint", Periodo: periodo}, nil
+		}
+		if a, ok := s.alvoDaSprintAtual(ctx, perfil); ok {
+			return a, nil
+		}
+		return alvo{}, dados.ErrInvalido{Motivo: "não há sprint atual: crie a sprint antes"}
+	}
+	return alvo{}, dados.ErrInvalido{Motivo: "a reunião é daily ou sprint"}
+}
+
+// alvoDaConsulta lê ?reuniao= e ?periodo= de um pedido da tela.
+func (s *Servidor) alvoDaConsulta(r *http.Request, perfil int64) (alvo, error) {
+	return s.alvoPedido(r.Context(), perfil, r.URL.Query().Get("reuniao"), r.URL.Query().Get("periodo"))
+}
+
+// agendarMontagem marca a tarefa nas reuniões de agora (a daily de hoje e a
+// sprint atual): a simples sai logo, a com IA depois do tempo quieto (ou
+// já, com `agora`).
 func (s *Servidor) agendarMontagem(perfil, tarefa int64, agora bool) {
 	espera := EsperaMontador
 	if agora {
 		espera = 0
 	}
-	s.agendarMontagemEm(perfil, tarefa, espera)
+	for _, a := range s.alvosAtuais(context.Background(), perfil) {
+		s.agendarMontagemEm(perfil, tarefa, a, espera)
+	}
 }
 
 // agendarMontagemEm agenda a simples logo e a com IA depois de `espera`.
-func (s *Servidor) agendarMontagemEm(perfil, tarefa int64, espera time.Duration) {
+func (s *Servidor) agendarMontagemEm(perfil, tarefa int64, a alvo, espera time.Duration) {
 	m := &s.montagens
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -132,14 +206,15 @@ func (s *Servidor) agendarMontagemEm(perfil, tarefa int64, espera time.Duration)
 		return
 	}
 	m.perfil[tarefa] = perfil
-	if t, ok := m.simples[tarefa]; ok {
+	k := chaveMontagem{tarefa, a}
+	if t, ok := m.simples[k]; ok {
 		t.Stop()
 	}
-	m.simples[tarefa] = time.AfterFunc(EsperaSimples, func() { m.rodar(func() { s.montarSimples(tarefa, true, true) }) })
-	if t, ok := m.montador[tarefa]; ok {
+	m.simples[k] = time.AfterFunc(EsperaSimples, func() { m.rodar(func() { s.montarSimples(tarefa, a, true, true) }) })
+	if t, ok := m.montador[k]; ok {
 		t.Stop()
 	}
-	m.montador[tarefa] = time.AfterFunc(espera, func() { m.rodar(func() { s.montarComIA(tarefa) }) })
+	m.montador[k] = time.AfterFunc(espera, func() { m.rodar(func() { s.montarComIA(tarefa, a) }) })
 }
 
 // estadoLegivel: a coluna da tarefa como a reunião fala dela.
@@ -159,10 +234,11 @@ func estadoLegivel(coluna string, erro bool) string {
 	return "Na fila"
 }
 
-// entradaDaTarefa junta o que se sabe da tarefa para a montagem: o que
-// aconteceu (como no slide), a nota da daily de hoje (ou a descrição), as
-// imagens dos últimos dias e os textos da lousa dela.
-func (s *Servidor) entradaDaTarefa(ctx context.Context, tarefa int64) (montagem.Entrada, int64, error) {
+// entradaDaTarefa junta o que se sabe da tarefa para a montagem desta
+// reunião: o que aconteceu (como no slide), a nota da reunião (veja
+// notaDaReuniao), as imagens do período e os textos da lousa dela. Na daily,
+// a semana e as imagens dos últimos dias; na sprint, desde o começo dela.
+func (s *Servidor) entradaDaTarefa(ctx context.Context, tarefa int64, a alvo) (montagem.Entrada, int64, error) {
 	t, projeto, perfil, err := s.Banco.Tarefa(ctx, tarefa)
 	if err != nil {
 		return montagem.Entrada{}, 0, err
@@ -174,12 +250,20 @@ func (s *Servidor) entradaDaTarefa(ctx context.Context, tarefa int64) (montagem.
 	if err != nil {
 		return montagem.Entrada{}, 0, err
 	}
-	e := montagem.Entrada{TarefaID: t.ID, Titulo: t.Titulo, Projeto: projeto.Nome, Workspace: projeto.Workspace, Estado: estadoLegivel(t.Coluna, false)}
+	e := montagem.Entrada{TarefaID: t.ID, Reuniao: a.Reuniao, Periodo: a.Periodo, Titulo: t.Titulo, Projeto: projeto.Nome, Workspace: projeto.Workspace, Estado: estadoLegivel(t.Coluna, false)}
 	c, err := s.contextoDaLinha(ctx, p, recorte{Projeto: projeto.ID})
 	if err != nil {
 		return e, perfil, err
 	}
 	inicio := time.Now().AddDate(0, 0, -linha.JanelaDaily)
+	inicioAnexos := time.Now().AddDate(0, 0, -AnexosDaMontagem)
+	if a.Reuniao == "sprint" {
+		if de, _, ok := strings.Cut(a.Periodo, ".."); ok {
+			if d, err := time.ParseInLocation("2006-01-02", de, time.Local); err == nil {
+				inicio, inicioAnexos = d, d
+			}
+		}
+	}
 	eventos, err := s.Banco.ListarEventos(ctx, dados.FiltroEventos{Perfil: perfil, Tarefa: t.ID, Desde: inicioDoDia(inicio)})
 	if err != nil {
 		return e, perfil, err
@@ -196,17 +280,15 @@ func (s *Servidor) entradaDaTarefa(ctx context.Context, tarefa int64) (montagem.
 			e.Feito = append(e.Feito, f.Itens...)
 		}
 	}
-	nota, err := s.Banco.Nota(ctx, t.ID, "daily", hoje())
-	if err != nil {
+	if e.Nota, err = s.notaDaReuniao(ctx, t.ID, a); err != nil {
 		return e, perfil, err
 	}
-	e.Nota = strings.TrimSpace(nota.Texto)
 	if e.Nota == "" {
 		if d, err := s.Banco.DescricaoDaTarefa(ctx, t.ID); err == nil {
 			e.Descricao = strings.TrimSpace(d.Texto)
 		}
 	}
-	anexos, err := s.Banco.AnexosDasTarefas(ctx, []int64{t.ID}, inicioDoDia(time.Now().AddDate(0, 0, -AnexosDaMontagem)), "")
+	anexos, err := s.Banco.AnexosDasTarefas(ctx, []int64{t.ID}, inicioDoDia(inicioAnexos), "")
 	if err != nil {
 		return e, perfil, err
 	}
@@ -235,6 +317,24 @@ func (s *Servidor) entradaDaTarefa(ctx context.Context, tarefa int64) (montagem.
 	return e, perfil, nil
 }
 
+// notaDaReuniao é o texto de que a montagem da reunião sai. Na daily, a
+// nota da daily do dia. Na sprint, a nota da sprint (a lista da sprint
+// inteira); sem ela, a última nota da sprint que a tarefa teve, como o slide
+// faz, e então a da daily de hoje. Vazia, a montagem usa a descrição.
+func (s *Servidor) notaDaReuniao(ctx context.Context, tarefa int64, a alvo) (string, error) {
+	nota, err := s.Banco.Nota(ctx, tarefa, a.Reuniao, a.Periodo)
+	if err != nil || strings.TrimSpace(nota.Texto) != "" || a.Reuniao != "sprint" {
+		return strings.TrimSpace(nota.Texto), err
+	}
+	if ultimas, err := s.Banco.UltimasNotas(ctx, []int64{tarefa}, "sprint"); err == nil {
+		if n := strings.TrimSpace(ultimas[tarefa].Texto); n != "" {
+			return n, nil
+		}
+	}
+	daily, err := s.Banco.Nota(ctx, tarefa, "daily", hoje())
+	return strings.TrimSpace(daily.Texto), err
+}
+
 // imagensDaEntrada aceita as imagens que a montagem da tarefa conhece.
 func imagensDaEntrada(e montagem.Entrada) func(int64) bool {
 	ids := map[int64]bool{}
@@ -250,25 +350,25 @@ func guardada(m montagem.Montagem) (dados.Montagem, error) {
 	if err != nil {
 		return dados.Montagem{}, err
 	}
-	return dados.Montagem{TarefaID: m.TarefaID, Topico: m.Topico, Frase: m.Frase, Cartoes: cartoes, Origem: m.Origem, Base: m.Base, MontadaEm: m.MontadaEm}, nil
+	return dados.Montagem{TarefaID: m.TarefaID, Reuniao: m.Reuniao, Periodo: m.Periodo, Topico: m.Topico, Frase: m.Frase, Cartoes: cartoes, Origem: m.Origem, Base: m.Base, MontadaEm: m.MontadaEm}, nil
 }
 
 // montada converte a montagem do banco para o pacote.
 func montada(g dados.Montagem) montagem.Montagem {
-	m := montagem.Montagem{TarefaID: g.TarefaID, Topico: g.Topico, Frase: g.Frase, Origem: g.Origem, Base: g.Base, MontadaEm: g.MontadaEm}
+	m := montagem.Montagem{TarefaID: g.TarefaID, Reuniao: g.Reuniao, Periodo: g.Periodo, Topico: g.Topico, Frase: g.Frase, Origem: g.Origem, Base: g.Base, MontadaEm: g.MontadaEm}
 	json.Unmarshal(g.Cartoes, &m.Cartoes)
 	return m
 }
 
-// montarSimples refaz a montagem simples da tarefa e guarda, a não ser que a
-// guardada seja do montador (ela é melhor; veja abaixo). Com `redesenhar`,
-// as lousas da reunião do perfil são refeitas.
-// montarSimples monta e guarda a simples. Com `avisar`, a tela recebe
+// montarSimples refaz a montagem simples da tarefa nesta reunião e guarda,
+// a não ser que a guardada seja escrita (na tela ou pelo agente) ou do
+// montador sem nada mudado (veja abaixo). Com `redesenhar`, as lousas da
+// reunião do perfil são refeitas. Com `avisar`, a tela recebe
 // montagem.mudou; a montagem feita por falta dentro de um pedido vai na
 // própria resposta e não avisa (cada aviso faria a tela pedir de novo).
-func (s *Servidor) montarSimples(tarefa int64, redesenhar, avisar bool) (montagem.Montagem, error) {
+func (s *Servidor) montarSimples(tarefa int64, a alvo, redesenhar, avisar bool) (montagem.Montagem, error) {
 	ctx := context.Background()
-	e, perfil, err := s.entradaDaTarefa(ctx, tarefa)
+	e, perfil, err := s.entradaDaTarefa(ctx, tarefa, a)
 	if err != nil {
 		if !errors.Is(err, dados.ErrNaoEncontrado) && !errors.Is(err, errConversaNaReuniao) {
 			log.Printf("tarefa %d: montando para a reunião: %v", tarefa, err)
@@ -277,7 +377,7 @@ func (s *Servidor) montarSimples(tarefa int64, redesenhar, avisar bool) (montage
 	}
 	m := montagem.Simples(e)
 	// A sua e a do agente ficam: só o remontar as troca.
-	atual, tem, err := s.Banco.MontagemDaTarefa(ctx, tarefa)
+	atual, tem, err := s.Banco.MontagemDaTarefa(ctx, tarefa, a.Reuniao, a.Periodo)
 	if err == nil && tem && guardadaPorAlguem(atual.Origem) {
 		return montada(atual), nil
 	}
@@ -312,7 +412,7 @@ func (s *Servidor) guardarMontagem(ctx context.Context, perfil int64, m montagem
 	}
 	m.MontadaEm = g.MontadaEm
 	if avisar {
-		s.Avisos.Publicar(perfil, map[string]any{"tipo": "montagem.mudou", "tarefa_id": m.TarefaID, "montagem": m})
+		s.Avisos.Publicar(perfil, map[string]any{"tipo": "montagem.mudou", "tarefa_id": m.TarefaID, "reuniao": m.Reuniao, "montagem": m})
 	}
 	if redesenhar {
 		s.remontarLousasDaReuniao(ctx, perfil)
@@ -323,9 +423,9 @@ func (s *Servidor) guardarMontagem(ctx context.Context, perfil int64, m montagem
 // montarComIA pede a montagem ao Claude Code, se o perfil quer e se algo
 // mudou desde a última montagem dele. Uma por vez: ocupada, tenta de novo
 // em meio minuto.
-func (s *Servidor) montarComIA(tarefa int64) {
+func (s *Servidor) montarComIA(tarefa int64, a alvo) {
 	ctx := context.Background()
-	e, perfil, err := s.entradaDaTarefa(ctx, tarefa)
+	e, perfil, err := s.entradaDaTarefa(ctx, tarefa, a)
 	if err != nil {
 		return
 	}
@@ -338,14 +438,14 @@ func (s *Servidor) montarComIA(tarefa int64) {
 		return
 	}
 	base := montagem.Base(e)
-	if atual, ok, err := s.Banco.MontagemDaTarefa(ctx, tarefa); err == nil && ok && (guardadaPorAlguem(atual.Origem) || atual.Origem == montagem.OrigemMontador && atual.Base == base) {
+	if atual, ok, err := s.Banco.MontagemDaTarefa(ctx, tarefa, a.Reuniao, a.Periodo); err == nil && ok && (guardadaPorAlguem(atual.Origem) || atual.Origem == montagem.OrigemMontador && atual.Base == base) {
 		return
 	}
 	m := &s.montagens
 	m.mu.Lock()
 	if m.gerando {
 		if !m.encerrando {
-			m.montador[tarefa] = time.AfterFunc(30*time.Second, func() { m.rodar(func() { s.montarComIA(tarefa) }) })
+			m.montador[chaveMontagem{tarefa, a}] = time.AfterFunc(30*time.Second, func() { m.rodar(func() { s.montarComIA(tarefa, a) }) })
 		}
 		m.mu.Unlock()
 		return
@@ -369,7 +469,7 @@ func (s *Servidor) montarComIA(tarefa int64) {
 		return
 	}
 	// Você ou o agente podem ter escrito a montagem enquanto o montador pensava.
-	atual, tem, err := s.Banco.MontagemDaTarefa(ctx, tarefa)
+	atual, tem, err := s.Banco.MontagemDaTarefa(ctx, tarefa, a.Reuniao, a.Periodo)
 	if err == nil && tem && guardadaPorAlguem(atual.Origem) {
 		return
 	}
@@ -384,16 +484,19 @@ func (s *Servidor) montarComIA(tarefa int64) {
 // montagemDaTarefa lê a montagem guardada ou monta a simples agora, sem
 // avisar a tela (ela vai na resposta). Uma de cada vez: o segundo pedido
 // pela mesma tarefa encontra a montagem pronta.
-func (s *Servidor) montagemDaTarefa(ctx context.Context, tarefa int64) (montagem.Montagem, error) {
+func (s *Servidor) montagemDaTarefa(ctx context.Context, tarefa int64, a alvo) (montagem.Montagem, error) {
 	s.montagens.montando.Lock()
 	defer s.montagens.montando.Unlock()
-	if g, ok, err := s.Banco.MontagemDaTarefa(ctx, tarefa); err != nil {
+	if g, ok, err := s.Banco.MontagemDaTarefa(ctx, tarefa, a.Reuniao, a.Periodo); err != nil {
 		return montagem.Montagem{}, err
 	} else if ok {
 		return montada(g), nil
 	}
-	return s.montarSimples(tarefa, false, false)
+	return s.montarSimples(tarefa, a, false, false)
 }
+
+// alvoDoDeck: a reunião e o período das montagens de um deck.
+func alvoDoDeck(deck linha.Deck) alvo { return alvo{Reuniao: deck.Tipo, Periodo: deck.ChaveNota} }
 
 // As lousas da reunião
 
@@ -419,7 +522,8 @@ func (s *Servidor) colunasDaReuniao(ctx context.Context, perfil int64, deck linh
 			ids = append(ids, sl.TarefaID)
 		}
 	}
-	guardadas, err := s.Banco.MontagensDasTarefas(ctx, ids)
+	a := alvoDoDeck(deck)
+	guardadas, err := s.Banco.MontagensDasTarefas(ctx, ids, a.Reuniao, a.Periodo)
 	if err != nil {
 		return nil, err
 	}
@@ -431,7 +535,7 @@ func (s *Servidor) colunasDaReuniao(ctx context.Context, perfil int64, deck linh
 		var m montagem.Montagem
 		if g, ok := guardadas[sl.TarefaID]; ok {
 			m = montada(g)
-		} else if m, err = s.montagemDaTarefa(ctx, sl.TarefaID); err != nil {
+		} else if m, err = s.montagemDaTarefa(ctx, sl.TarefaID, a); err != nil {
 			continue
 		}
 		c := montagem.Coluna{Montagem: m, Secao: cmpOr(sl.Secao, sl.Projeto), SecaoID: sl.SecaoID, Imagens: map[int64]montagem.Imagem{}}
@@ -521,7 +625,7 @@ func (s *Servidor) precisaRedesenhar(ctx context.Context, l dados.Lousa, deck li
 	if len(montadas) != len(ids) {
 		return true
 	}
-	guardadas, err := s.Banco.MontagensDasTarefas(ctx, ids)
+	guardadas, err := s.Banco.MontagensDasTarefas(ctx, ids, deck.Tipo, deck.ChaveNota)
 	if err != nil {
 		return true
 	}
@@ -548,13 +652,28 @@ func (s *Servidor) rotasMontagens(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/sprints/{id}/lousa", s.abrirLousaDaSprint)
 }
 
-func (s *Servidor) lerMontagem(w http.ResponseWriter, r *http.Request) {
+// alvoDaRota: a tarefa da rota e a reunião de ?reuniao= e ?periodo= (sem
+// elas, a daily de hoje).
+func (s *Servidor) alvoDaRota(r *http.Request) (int64, alvo, error) {
 	id, err := idDaRota(r)
+	if err != nil {
+		return 0, alvo{}, err
+	}
+	_, _, perfil, err := s.Banco.Tarefa(r.Context(), id)
+	if err != nil {
+		return 0, alvo{}, err
+	}
+	a, err := s.alvoDaConsulta(r, perfil)
+	return id, a, err
+}
+
+func (s *Servidor) lerMontagem(w http.ResponseWriter, r *http.Request) {
+	id, a, err := s.alvoDaRota(r)
 	if err != nil {
 		responderErro(w, err)
 		return
 	}
-	m, err := s.montagemDaTarefa(r.Context(), id)
+	m, err := s.montagemDaTarefa(r.Context(), id, a)
 	if err != nil {
 		responderErro(w, err)
 		return
@@ -567,7 +686,7 @@ func (s *Servidor) lerMontagem(w http.ResponseWriter, r *http.Request) {
 // É o único caminho, com o pedido do agente, que troca a montagem escrita
 // na tela ou pelo agente.
 func (s *Servidor) remontar(w http.ResponseWriter, r *http.Request) {
-	id, err := idDaRota(r)
+	id, a, err := s.alvoDaRota(r)
 	if err != nil {
 		responderErro(w, err)
 		return
@@ -581,7 +700,7 @@ func (s *Servidor) remontar(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	m, err := s.remontarAgora(r.Context(), id, pedido.ComAgente)
+	m, err := s.remontarAgora(r.Context(), id, a, pedido.ComAgente)
 	if err != nil {
 		responderErro(w, err)
 		return
@@ -591,8 +710,8 @@ func (s *Servidor) remontar(w http.ResponseWriter, r *http.Request) {
 
 // remontarAgora refaz e guarda a montagem simples da tarefa, troque o que
 // trocar, e com `comAgente` põe o montador para rodar já.
-func (s *Servidor) remontarAgora(ctx context.Context, id int64, comAgente bool) (montagem.Montagem, error) {
-	e, perfil, err := s.entradaDaTarefa(ctx, id)
+func (s *Servidor) remontarAgora(ctx context.Context, id int64, a alvo, comAgente bool) (montagem.Montagem, error) {
+	e, perfil, err := s.entradaDaTarefa(ctx, id, a)
 	if err != nil {
 		return montagem.Montagem{}, err
 	}
@@ -603,10 +722,11 @@ func (s *Servidor) remontarAgora(ctx context.Context, id int64, comAgente bool) 
 	if comAgente {
 		s.montagens.mu.Lock()
 		s.montagens.perfil[id] = perfil
-		if t, ok := s.montagens.montador[id]; ok {
+		k := chaveMontagem{id, a}
+		if t, ok := s.montagens.montador[k]; ok {
 			t.Stop()
 		}
-		s.montagens.montador[id] = time.AfterFunc(0, func() { s.montagens.rodar(func() { s.montarComIA(id) }) })
+		s.montagens.montador[k] = time.AfterFunc(0, func() { s.montagens.rodar(func() { s.montarComIA(id, a) }) })
 		s.montagens.mu.Unlock()
 	}
 	return m, nil
@@ -629,7 +749,7 @@ type pedidoDeMontagem struct {
 // na tela. Grava com origem "sua", que nada troca sozinho, e responde a
 // montagem gravada.
 func (s *Servidor) editarMontagem(w http.ResponseWriter, r *http.Request) {
-	id, err := idDaRota(r)
+	id, a, err := s.alvoDaRota(r)
 	if err != nil {
 		responderErro(w, err)
 		return
@@ -639,7 +759,7 @@ func (s *Servidor) editarMontagem(w http.ResponseWriter, r *http.Request) {
 		responderErro(w, err)
 		return
 	}
-	m, err := s.guardarMontagemEscrita(r.Context(), id, pedido, montagem.OrigemSua)
+	m, err := s.guardarMontagemEscrita(r.Context(), id, a, pedido, montagem.OrigemSua)
 	if err != nil {
 		responderErro(w, err)
 		return
@@ -650,12 +770,12 @@ func (s *Servidor) editarMontagem(w http.ResponseWriter, r *http.Request) {
 // guardarMontagemEscrita confere e grava a montagem escrita (na tela ou
 // pelo agente). Tópico vazio usa o título da tarefa; cartões sem título,
 // sem texto e sem imagem saem; precisa de um cartão ou de uma frase.
-func (s *Servidor) guardarMontagemEscrita(ctx context.Context, id int64, pedido pedidoDeMontagem, origem string) (montagem.Montagem, error) {
-	e, perfil, err := s.entradaDaTarefa(ctx, id)
+func (s *Servidor) guardarMontagemEscrita(ctx context.Context, id int64, a alvo, pedido pedidoDeMontagem, origem string) (montagem.Montagem, error) {
+	e, perfil, err := s.entradaDaTarefa(ctx, id, a)
 	if err != nil {
 		return montagem.Montagem{}, err
 	}
-	m := montagem.Montagem{TarefaID: id, Topico: strings.TrimSpace(pedido.Topico), Frase: strings.TrimSpace(pedido.Frase),
+	m := montagem.Montagem{TarefaID: id, Reuniao: a.Reuniao, Periodo: a.Periodo, Topico: strings.TrimSpace(pedido.Topico), Frase: strings.TrimSpace(pedido.Frase),
 		Cartoes: []montagem.Cartao{}, Origem: origem, Base: montagem.Base(e)}
 	if m.Topico == "" {
 		m.Topico = strings.TrimSpace(e.Titulo)
@@ -708,7 +828,7 @@ func (s *Servidor) imagemDaTarefa(ctx context.Context, tarefa, perfil, anexo int
 // transforma a montagem do montador em "escrita por você". Lista vazia
 // desliga todas. Responde a montagem gravada.
 func (s *Servidor) ligarImagens(w http.ResponseWriter, r *http.Request) {
-	id, err := idDaRota(r)
+	id, a, err := s.alvoDaRota(r)
 	if err != nil {
 		responderErro(w, err)
 		return
@@ -726,7 +846,7 @@ func (s *Servidor) ligarImagens(w http.ResponseWriter, r *http.Request) {
 		responderErro(w, err)
 		return
 	}
-	m, err := s.montagemDaTarefa(r.Context(), id)
+	m, err := s.montagemDaTarefa(r.Context(), id, a)
 	if err != nil {
 		responderErro(w, err)
 		return
@@ -825,40 +945,92 @@ func (s *Servidor) abrirLousaDaSprint(w http.ResponseWriter, r *http.Request) {
 	s.abrirLousaDaReuniao(w, r, dados.DonoLousa{SprintID: id})
 }
 
-// agenteMontar: POST /v1/agente/montagem, a pedido do agente da tarefa:
-// a simples entra na hora, troque o que trocar, e vai na resposta; o
-// montador com IA roda em seguida, se o perfil o quer.
+// reunioesDoAgente: a reunião pedida pelo agente (com o período, ou o de
+// agora), ou as duas de agora quando ele não diz qual.
+func (s *Servidor) reunioesDoAgente(ctx context.Context, perfil int64, reuniao, periodo string) ([]alvo, error) {
+	if reuniao == "" && periodo == "" {
+		return s.alvosAtuais(ctx, perfil), nil
+	}
+	a, err := s.alvoPedido(ctx, perfil, reuniao, periodo)
+	if err != nil {
+		return nil, err
+	}
+	return []alvo{a}, nil
+}
+
+// agenteMontar: POST /v1/agente/montagem, {reuniao?, periodo?}, a pedido
+// do agente da tarefa: a simples entra na hora, troque o que trocar, na
+// reunião pedida ou nas duas de agora, e vai na resposta; o montador com IA
+// roda em seguida, se o perfil o quer.
 func (s *Servidor) agenteMontar(w http.ResponseWriter, r *http.Request, q quemAgente) {
-	m, err := s.remontarAgora(r.Context(), q.tarefa.ID, true)
+	var pedido struct {
+		Reuniao string `json:"reuniao"`
+		Periodo string `json:"periodo"`
+	}
+	if r.ContentLength != 0 {
+		if err := ler(r, &pedido); err != nil {
+			responderErro(w, err)
+			return
+		}
+	}
+	alvos, err := s.reunioesDoAgente(r.Context(), q.perfil, pedido.Reuniao, pedido.Periodo)
 	if err != nil {
 		responderErro(w, err)
 		return
+	}
+	quadros := []montagem.Montagem{}
+	for _, a := range alvos {
+		m, err := s.remontarAgora(r.Context(), q.tarefa.ID, a, true)
+		if err != nil {
+			responderErro(w, err)
+			return
+		}
+		quadros = append(quadros, m)
 	}
 	p, err := s.Banco.Perfil(r.Context(), q.perfil)
-	responderJSON(w, map[string]any{"tarefa": q.tarefa.ID, "montando": err == nil && p.Montador, "montagem": m})
+	responderJSON(w, map[string]any{"tarefa": q.tarefa.ID, "montando": err == nil && p.Montador, "quadros": quadros})
 }
 
-// agenteLerMontagem: GET /v1/agente/montagem, o quadro da reunião da tarefa
-// do token, como está.
+// agenteLerMontagem: GET /v1/agente/montagem?reuniao=&periodo=, o quadro da
+// reunião da tarefa do token como está; sem reunião, os dois de agora.
 func (s *Servidor) agenteLerMontagem(w http.ResponseWriter, r *http.Request, q quemAgente) {
-	m, err := s.montagemDaTarefa(r.Context(), q.tarefa.ID)
+	alvos, err := s.reunioesDoAgente(r.Context(), q.perfil, r.URL.Query().Get("reuniao"), r.URL.Query().Get("periodo"))
 	if err != nil {
 		responderErro(w, err)
 		return
 	}
-	responderJSON(w, m)
+	quadros := []montagem.Montagem{}
+	for _, a := range alvos {
+		m, err := s.montagemDaTarefa(r.Context(), q.tarefa.ID, a)
+		if err != nil {
+			responderErro(w, err)
+			return
+		}
+		quadros = append(quadros, m)
+	}
+	responderJSON(w, map[string]any{"tarefa": q.tarefa.ID, "quadros": quadros})
 }
 
-// agenteEscreverMontagem: PUT /v1/agente/montagem, o quadro da reunião
-// escrito pelo agente da tarefa, com as seções do jeito dele. Fica com
-// origem "agente": o núcleo não o troca sozinho.
+// agenteEscreverMontagem: PUT /v1/agente/montagem, o quadro de uma reunião
+// escrito pelo agente da tarefa, com as seções do jeito dele ({reuniao?,
+// periodo?} junto; sem reunião, a daily de hoje). Fica com origem
+// "agente": o núcleo não o troca sozinho.
 func (s *Servidor) agenteEscreverMontagem(w http.ResponseWriter, r *http.Request, q quemAgente) {
-	var pedido pedidoDeMontagem
+	var pedido struct {
+		pedidoDeMontagem
+		Reuniao string `json:"reuniao"`
+		Periodo string `json:"periodo"`
+	}
 	if err := ler(r, &pedido); err != nil {
 		responderErro(w, err)
 		return
 	}
-	m, err := s.guardarMontagemEscrita(r.Context(), q.tarefa.ID, pedido, montagem.OrigemAgente)
+	a, err := s.alvoPedido(r.Context(), q.perfil, pedido.Reuniao, pedido.Periodo)
+	if err != nil {
+		responderErro(w, err)
+		return
+	}
+	m, err := s.guardarMontagemEscrita(r.Context(), q.tarefa.ID, a, pedido.pedidoDeMontagem, montagem.OrigemAgente)
 	if err != nil {
 		responderErro(w, err)
 		return

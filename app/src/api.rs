@@ -700,22 +700,47 @@ impl Montagem {
     }
 }
 
+/// A reunião de uma montagem: cada tarefa tem uma para a daily (da nota da
+/// daily do dia) e outra para a sprint (da nota da sprint).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Reuniao {
+    /// "daily" ou "sprint".
+    pub tipo: String,
+    /// O período das notas do deck (o dia, ou "de..ate").
+    pub periodo: String,
+}
+
+impl Reuniao {
+    /// A reunião de um deck.
+    pub fn do_deck(deck: &Deck) -> Self {
+        Reuniao { tipo: deck.tipo.clone(), periodo: deck.chave_nota.clone() }
+    }
+
+    pub fn sprint(&self) -> bool {
+        self.tipo == "sprint"
+    }
+
+    fn consulta(&self) -> String {
+        format!("?reuniao={}&periodo={}", codificar_url(&self.tipo), codificar_url(&self.periodo))
+    }
+}
+
 /// Refaz a montagem simples agora; com `com_agente`, o montador roda em
 /// seguida e a tela recebe "montagem.mudou".
-pub fn remontar(tarefa: i64, com_agente: bool) -> Result<Montagem, String> {
-    chamar("POST", &format!("/v1/tarefas/{tarefa}/montagem"), Some(json!({ "com_agente": com_agente })))
+pub fn remontar(tarefa: i64, reuniao: &Reuniao, com_agente: bool) -> Result<Montagem, String> {
+    chamar("POST", &format!("/v1/tarefas/{tarefa}/montagem{}", reuniao.consulta()), Some(json!({ "com_agente": com_agente })))
 }
 
 /// Grava a montagem escrita por você (a frase e os cartões): ela fica com
 /// origem "sua" e o núcleo não a troca sozinho; só o remontar troca.
-pub fn gravar_montagem(tarefa: i64, topico: &str, frase: &str, cartoes: &[Cartao]) -> Result<Montagem, String> {
-    chamar("PUT", &format!("/v1/tarefas/{tarefa}/montagem"), Some(json!({ "topico": topico, "frase": frase, "cartoes": cartoes })))
+pub fn gravar_montagem(tarefa: i64, reuniao: &Reuniao, topico: &str, frase: &str, cartoes: &[Cartao]) -> Result<Montagem, String> {
+    chamar("PUT", &format!("/v1/tarefas/{tarefa}/montagem{}", reuniao.consulta()), Some(json!({ "topico": topico, "frase": frase, "cartoes": cartoes })))
 }
 
 /// Troca as imagens ligadas ao cartão de texto `cartao` (a posição dele na
 /// lista da montagem) sem mudar a origem da montagem. Lista vazia desliga.
-pub fn ligar_imagens(tarefa: i64, cartao: usize, imagens: &[i64]) -> Result<Montagem, String> {
-    chamar("PUT", &format!("/v1/tarefas/{tarefa}/montagem/imagens"), Some(json!({ "cartao": cartao, "imagens": imagens })))
+pub fn ligar_imagens(tarefa: i64, reuniao: &Reuniao, cartao: usize, imagens: &[i64]) -> Result<Montagem, String> {
+    chamar("PUT", &format!("/v1/tarefas/{tarefa}/montagem/imagens{}", reuniao.consulta()), Some(json!({ "cartao": cartao, "imagens": imagens })))
 }
 
 pub fn definir_montador(perfil: i64, ligado: bool) -> Result<(), String> {

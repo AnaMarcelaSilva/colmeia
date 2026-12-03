@@ -623,7 +623,7 @@ func TestMigracaoDeUmBancoV3(t *testing.T) {
 	defer b2.Fechar()
 	var versao int
 	b2.db.QueryRow(`PRAGMA user_version`).Scan(&versao)
-	if versao != 19 {
+	if versao != 20 {
 		t.Errorf("versão do banco: %d", versao)
 	}
 	a, err := b2.Anexo(ctx, 1)
@@ -673,7 +673,7 @@ func TestMigracaoDaMontagemSua(t *testing.T) {
 		t.Fatal(err)
 	}
 	cartoes := json.RawMessage(`[{"titulo":"Canteiro","texto":"regado"}]`)
-	if _, err := b.GuardarMontagem(ctx, Montagem{TarefaID: tarefa.ID, Topico: "Horta", Frase: "Regada.", Cartoes: cartoes, Origem: "simples"}); err != nil {
+	if _, err := b.GuardarMontagem(ctx, Montagem{TarefaID: tarefa.ID, Reuniao: "daily", Topico: "Horta", Frase: "Regada.", Cartoes: cartoes, Origem: "simples"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, comando := range []string{
@@ -695,7 +695,7 @@ func TestMigracaoDaMontagemSua(t *testing.T) {
 			t.Fatal(comando, err)
 		}
 	}
-	if _, err := b.GuardarMontagem(ctx, Montagem{TarefaID: tarefa.ID, Topico: "Horta", Cartoes: cartoes, Origem: "sua"}); err == nil {
+	if _, err := b.GuardarMontagem(ctx, Montagem{TarefaID: tarefa.ID, Reuniao: "daily", Topico: "Horta", Cartoes: cartoes, Origem: "sua"}); err == nil {
 		t.Fatal("o CHECK antigo deveria recusar a origem sua")
 	}
 	b.Fechar()
@@ -707,19 +707,38 @@ func TestMigracaoDaMontagemSua(t *testing.T) {
 	defer b2.Fechar()
 	var versao int
 	b2.db.QueryRow(`PRAGMA user_version`).Scan(&versao)
-	if versao != 19 {
+	if versao != 20 {
 		t.Errorf("versão do banco: %d", versao)
 	}
-	if m, ok, err := b2.MontagemDaTarefa(ctx, tarefa.ID); err != nil || !ok || m.Origem != "simples" || m.Frase != "Regada." {
+	if m, ok, err := b2.MontagemDaTarefa(ctx, tarefa.ID, "daily", ""); err != nil || !ok || m.Origem != "simples" || m.Frase != "Regada." {
 		t.Fatalf("montagem antiga depois da migração: %+v %v %v", m, ok, err)
 	}
-	if _, err := b2.GuardarMontagem(ctx, Montagem{TarefaID: tarefa.ID, Topico: "Horta", Cartoes: cartoes, Origem: "sua"}); err != nil {
+	if _, err := b2.GuardarMontagem(ctx, Montagem{TarefaID: tarefa.ID, Reuniao: "daily", Topico: "Horta", Cartoes: cartoes, Origem: "sua"}); err != nil {
 		t.Fatalf("montagem sua depois da migração: %v", err)
+	}
+	// A daily e a sprint têm cada uma a sua; a de outro período não vale.
+	if _, err := b2.GuardarMontagem(ctx, Montagem{TarefaID: tarefa.ID, Reuniao: "sprint", Periodo: "2026-11-27..2026-12-03", Topico: "Horta na sprint", Cartoes: cartoes, Origem: "simples"}); err != nil {
+		t.Fatal(err)
+	}
+	if m, ok, _ := b2.MontagemDaTarefa(ctx, tarefa.ID, "sprint", "2026-11-27..2026-12-03"); !ok || m.Topico != "Horta na sprint" {
+		t.Errorf("a da sprint: %+v %v", m, ok)
+	}
+	if m, ok, _ := b2.MontagemDaTarefa(ctx, tarefa.ID, "daily", ""); !ok || m.Topico != "Horta" {
+		t.Errorf("a da daily mudou com a da sprint: %+v %v", m, ok)
+	}
+	if _, ok, _ := b2.MontagemDaTarefa(ctx, tarefa.ID, "sprint", "2026-12-04..2026-12-10"); ok {
+		t.Error("a montagem de outra sprint valeu")
+	}
+	if por, _ := b2.MontagensDasTarefas(ctx, []int64{tarefa.ID}, "sprint", "2026-11-27..2026-12-03"); por[tarefa.ID].Topico != "Horta na sprint" {
+		t.Errorf("das tarefas: %v", por)
+	}
+	if _, err := b2.GuardarMontagem(ctx, Montagem{TarefaID: tarefa.ID, Reuniao: "semana", Topico: "x", Cartoes: cartoes, Origem: "simples"}); err == nil {
+		t.Error("reunião desconhecida passou")
 	}
 	if _, err := b2.db.Exec(`DELETE FROM tarefas WHERE id = ?`, tarefa.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, _ := b2.MontagemDaTarefa(ctx, tarefa.ID); ok {
+	if _, ok, _ := b2.MontagemDaTarefa(ctx, tarefa.ID, "daily", ""); ok {
 		t.Error("a remoção em cascata parou de funcionar")
 	}
 }
