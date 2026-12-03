@@ -1228,7 +1228,7 @@ fn novo_projeto(ui: &mut egui::Ui, d: &mut NovoProjeto, perfil: i64) -> Resultad
     });
     ui.add_space(12.0);
     let sugestao = std::path::Path::new(d.pasta.trim()).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    tema::campo(ui, "Nome do projeto", &mut d.nome, if sugestao.is_empty() { "Ex.: loja-web" } else { &sugestao });
+    tema::campo_mascarado(ui, "Nome do projeto", &mut d.nome, if sugestao.is_empty() { "Ex.: loja-web" } else { &sugestao }, crate::mascara::Mascara::Nome);
     mostrar_erro(ui, &d.erro);
 
     let pronto = !d.pasta.trim().is_empty() && (d.workspace.is_some() || !d.novo_workspace.trim().is_empty());
@@ -1310,7 +1310,7 @@ fn nova_tarefa(ui: &mut egui::Ui, d: &mut NovaTarefa) -> Resultado {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.set_width(ui.available_width() - 190.0);
-                        tema::campo(ui, "Nome da branch", &mut d.nova_branch, &sugestao);
+                        tema::campo_mascarado(ui, "Nome da branch", &mut d.nova_branch, &sugestao, crate::mascara::Mascara::Branch);
                     });
                     ui.vertical(|ui| {
                         ui.add_space(20.0);

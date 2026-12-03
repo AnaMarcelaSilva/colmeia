@@ -29,6 +29,7 @@ mod gaveta;
 mod icones;
 mod lateral;
 mod lousa;
+mod mascara;
 mod pedido;
 mod quadro;
 mod registro;

@@ -222,12 +222,12 @@ impl Registro {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.set_width(180.0);
-                tema::campo(ui, "De", &mut self.de, "DD/MM/AAAA");
+                tema::campo_mascarado(ui, "De", &mut self.de, "DD/MM/AAAA", crate::mascara::Mascara::Data);
             });
             ui.add_space(8.0);
             ui.vertical(|ui| {
                 ui.set_width(180.0);
-                tema::campo(ui, "Até", &mut self.ate, "DD/MM/AAAA");
+                tema::campo_mascarado(ui, "Até", &mut self.ate, "DD/MM/AAAA", crate::mascara::Mascara::Data);
             });
         });
         if (de != self.de || ate != self.ate) && self.de.trim().len() == 10 && self.ate.trim().len() == 10 {

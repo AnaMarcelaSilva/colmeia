@@ -450,7 +450,7 @@ impl Play {
                         ui.add_space(2.0);
                         tema::campo_multilinha_com(ui, &mut e.comando, 2, 120.0, egui::Id::new("play-comando"), false, egui::FontId::monospace(13.0));
                         ui.add_space(8.0);
-                        tema::campo(ui, "Pasta (relativa ao projeto; vazia é a raiz)", &mut e.pasta, "mercurio-api");
+                        tema::campo(ui, "Pasta (relativa ao projeto; vazia é a raiz)", &mut e.pasta, "api");
                         ui.add_space(8.0);
                         ui.label(RichText::new("Variáveis de ambiente (uma por linha, NOME=valor)").color(p.suave).size(12.5));
                         ui.add_space(2.0);

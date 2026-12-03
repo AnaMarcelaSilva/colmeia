@@ -22,7 +22,7 @@ pub const ALTURA_CONTROLE: f32 = 30.0;
 pub const ALTURA_MENU: f32 = 30.0;
 pub const RAIO_ETIQUETA: u8 = 6;
 pub const RAIO_CONTROLE: u8 = 8;
-pub const RAIO_CARTAO: u8 = 10;
+pub const RAIO_CARTAO: u8 = 12;
 pub const RAIO_SUPERFICIE: u8 = 12;
 pub const RAIO_JANELA: u8 = 12;
 
@@ -88,64 +88,65 @@ const fn rgba(v: u32, alfa: u8) -> Color32 {
     Color32::from_rgba_premultiplied(((r * a + 127) / 255) as u8, ((g * a + 127) / 255) as u8, ((b * a + 127) / 255) as u8, alfa)
 }
 
-/// Escuro: azul-noite com um fio de violeta.
+/// Escuro: grafite neutro, o violeta só no destaque (decisão de 03/12).
 #[rustfmt::skip]
 pub const ESCURO: Paleta = Paleta {
-    fundo: rgb(0x12141f),
-    janela: rgb(0x0b0d15),
-    trilho: rgb(0x0e1019),
-    superficie: rgb(0x181b28),
-    superficie_alta: rgb(0x1e2232),
-    realce: rgb(0x272c40),
-    borda: rgb(0x2c3248),
-    texto: rgb(0xe7e9f2),
-    suave: rgb(0x9da4ba),
+    fundo: rgb(0x111113),
+    janela: rgb(0x0a0a0b),
+    trilho: rgb(0x0d0d0f),
+    superficie: rgb(0x17171a),
+    superficie_alta: rgb(0x1d1d21),
+    realce: rgb(0x26262b),
+    borda: rgb(0x2a2a2f),
+    texto: rgb(0xededf0),
+    suave: rgb(0x9b9ba4),
     destaque: rgb(0xae8ff7),
     ok: rgb(0x6fd49b),
     alerta: rgb(0xf1b65f),
     erro: rgb(0xf4707c),
     concluido: rgb(0x72b7f5),
-    favo: Color32::from_rgba_premultiplied(9, 9, 10, 9),
-    luz: rgba(0xffffff, 13),
-    gradiente: [rgb(0x1a1436), rgb(0x0e0f1b), rgb(0x0b0d15)],
-    brilho: rgba(0xae8ff7, 51),
-    sombra: rgba(0x000000, 90),
+    favo: Color32::from_rgba_premultiplied(11, 11, 11, 11),
+    luz: rgba(0xffffff, 10),
+    gradiente: [rgb(0x17122a), rgb(0x0c0c0e), rgb(0x0a0a0b)],
+    brilho: rgba(0xae8ff7, 40),
+    sombra: rgba(0x000000, 110),
     marca: MARCA_ESCURO,
     etiquetas: [rgb(0xae8ff7), rgb(0x6ea8fe), rgb(0x5fd0c9), rgb(0xf1b65f), rgb(0xf08bbd)],
-    terminal_fundo: rgb(0x0d0f18),
-    terminal_texto: rgb(0xd9dce6),
+    terminal_fundo: rgb(0x0e0e10),
+    terminal_texto: rgb(0xdcdce2),
     ansi: [
-        rgb(0x1b1f27), rgb(0xf2616f), rgb(0x7fd18b), rgb(0xf2c46b), rgb(0x6aa7f8), rgb(0xc792ea), rgb(0x5fd7e6), rgb(0xd7dae0),
-        rgb(0x5c6370), rgb(0xff7b86), rgb(0x9be3a5), rgb(0xffd98a), rgb(0x8cbcff), rgb(0xdcb0f5), rgb(0x86e6f0), rgb(0xffffff),
+        rgb(0x1c1c20), rgb(0xf2616f), rgb(0x7fd18b), rgb(0xf2c46b), rgb(0x6aa7f8), rgb(0xc792ea), rgb(0x5fd7e6), rgb(0xd7d7dd),
+        rgb(0x5d5d66), rgb(0xff7b86), rgb(0x9be3a5), rgb(0xffd98a), rgb(0x8cbcff), rgb(0xdcb0f5), rgb(0x86e6f0), rgb(0xffffff),
     ],
 };
 
-/// Claro: branco com um toque de lavanda e texto firme.
+/// Claro: o mesmo desenho do escuro em neutro claro (03/12). Cartões brancos
+/// sobre um cinza quase branco, borda fina e o violeta só no destaque.
 #[rustfmt::skip]
 pub const CLARO: Paleta = Paleta {
-    fundo: rgb(0xfbfbfe),
-    janela: rgb(0xeceef6),
-    trilho: rgb(0xe3e6f1),
-    superficie: rgb(0xf2f3f9),
+    fundo: rgb(0xf7f7f8),
+    janela: rgb(0xededf0),
+    trilho: rgb(0xe7e7eb),
+    superficie: rgb(0xfcfcfd),
     superficie_alta: rgb(0xffffff),
-    realce: rgb(0xe6e8f2),
-    borda: rgb(0xd8dbe8),
-    texto: rgb(0x181b26),
-    suave: rgb(0x596075),
+    realce: rgb(0xebebef),
+    borda: rgb(0xdedee4),
+    texto: rgb(0x17171a),
+    suave: rgb(0x5c5c68),
     destaque: rgb(0x6a43d4),
     ok: rgb(0x14703f),
     alerta: rgb(0x8f5600),
     erro: rgb(0xc22f45),
     concluido: rgb(0x1f5fb0),
-    favo: Color32::from_rgba_premultiplied(0, 0, 0, 13),
+    favo: Color32::from_rgba_premultiplied(0, 0, 0, 11),
     luz: rgba(0xffffff, 230),
-    gradiente: [rgb(0xe2dcf6), rgb(0xeaecf5), rgb(0xeef1f8)],
-    brilho: rgba(0x6a43d4, 31),
-    sombra: rgba(0x28285a, 25),
+    gradiente: [rgb(0xe6e0f7), rgb(0xececef), rgb(0xededf0)],
+    brilho: rgba(0x6a43d4, 26),
+    sombra: rgba(0x18181f, 22),
     marca: MARCA_CLARO,
     etiquetas: [rgb(0x6a43d4), rgb(0x2e6bd6), rgb(0x0f7c78), rgb(0x8f5600), rgb(0xb8327a)],
-    terminal_fundo: rgb(0xf6f7fb),
-    terminal_texto: rgb(0x181b26),
+    terminal_fundo: rgb(0xf7f7f8),
+    terminal_texto: rgb(0x17171a),
     ansi: [
         rgb(0x1b1f27), rgb(0xc4283a), rgb(0x1f8a4c), rgb(0x9a6a00), rgb(0x2463c9), rgb(0x8a3fd1), rgb(0x0f7f91), rgb(0x5c6370),
         rgb(0x667085), rgb(0xd6364a), rgb(0x23915a), rgb(0xb07d0c), rgb(0x3b7be0), rgb(0x9c57e0), rgb(0x1596a8), rgb(0x1b1f27),
@@ -776,6 +777,29 @@ pub fn campo(ui: &mut egui::Ui, rotulo: &str, texto: &mut String, dica: &str) ->
         .inner
 }
 
+/// O mesmo campo, com máscara: a cada tecla o texto volta no formato certo e o
+/// cursor vai para o fim (onde a pessoa está digitando).
+pub fn campo_mascarado(ui: &mut egui::Ui, rotulo: &str, texto: &mut String, dica: &str, m: crate::mascara::Mascara) -> Response {
+    let resposta = campo(ui, rotulo, texto, dica);
+    if resposta.changed() {
+        mascarar(ui, &resposta, texto, m);
+    }
+    resposta
+}
+
+/// Aplica a máscara num campo que já foi desenhado.
+pub fn mascarar(ui: &egui::Ui, resposta: &Response, texto: &mut String, m: crate::mascara::Mascara) {
+    let novo = crate::mascara::aplicar(m, texto);
+    if novo != *texto {
+        *texto = novo;
+        if let Some(mut estado) = egui::TextEdit::load_state(ui.ctx(), resposta.id) {
+            let fim = egui::text::CCursor::new(texto.chars().count());
+            estado.cursor.set_char_range(Some(egui::text::CCursorRange::one(fim)));
+            estado.store(ui.ctx(), resposta.id);
+        }
+    }
+}
+
 /// Fundo de um campo de texto. Nos temas claros, o editável fica no tom mais
 /// claro (como um papel em branco) e o só leitura no recuado; no escuro, o
 /// recuado já se destaca do painel.
@@ -809,7 +833,7 @@ pub fn moldura_janela() -> egui::Frame {
 /// o mouse em cima clareia, apertado escurece; inativo, cinza e sem clique.
 pub fn botao_principal(ui: &mut egui::Ui, texto: &str, ativo: bool) -> Response {
     let p = cores();
-    let galeria = ui.painter().layout_no_wrap(texto.to_owned(), forte(13.0), p.texto);
+    let galeria = ui.painter().layout_no_wrap(texto.to_owned(), forte(13.0), Color32::PLACEHOLDER);
     let (rect, resposta) = ui.allocate_exact_size(vec2(galeria.size().x + 28.0, ALTURA_BOTAO), if ativo { Sense::click() } else { Sense::hover() });
     let cor = if ativo { Color32::WHITE } else { p.suave };
     if ativo {
@@ -2210,7 +2234,7 @@ impl Favo {
 }
 
 /// Raio do cartão principal e a distância dele até a borda da janela.
-pub const RAIO_MOLDURA: u8 = 18;
+pub const RAIO_MOLDURA: u8 = 12;
 pub const MARGEM_MOLDURA: f32 = 8.0;
 
 /// Fundo da janela: gradiente de 35° em três pontos com o brilho do destaque

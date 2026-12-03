@@ -840,7 +840,10 @@ impl TelaRotinas {
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("às").color(p.suave).size(13.0));
-                        ui.add(egui::TextEdit::singleline(&mut e.hora).desired_width(64.0).hint_text("17:00"));
+                        let r = ui.add(egui::TextEdit::singleline(&mut e.hora).desired_width(64.0).hint_text("17:00"));
+                        if r.changed() {
+                            tema::mascarar(ui, &r, &mut e.hora, crate::mascara::Mascara::Hora);
+                        }
                         ui.label(RichText::new("no horário deste computador, com a Colmeia aberta").color(p.suave).size(12.0));
                     });
                 }

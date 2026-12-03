@@ -255,7 +255,7 @@ impl Dialogo {
                         ui.allocate_ui(vec2(96.0, 60.0), |ui| {
                             ui.vertical(|ui| {
                                 let mut porta = if self.campos.porta == 0 { String::new() } else { self.campos.porta.to_string() };
-                                if tema::campo(ui, "Porta", &mut porta, "").changed() {
+                                if tema::campo_mascarado(ui, "Porta", &mut porta, "", crate::mascara::Mascara::Numero(5)).changed() {
                                     self.porta_editada = true;
                                     self.campos.porta = porta.trim().parse().unwrap_or(0);
                                 }
