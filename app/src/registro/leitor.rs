@@ -756,6 +756,18 @@ impl Registro {
         let id_frase = Id::new(("montagem-frase", tarefa));
         ui.set_width(largura);
         ui.spacing_mut().item_spacing.y = 6.0;
+        ui.label(egui::RichText::new("O TÍTULO").font(tema::fonte_secao()).color(p.suave));
+        ui.add(
+            egui::TextEdit::singleline(&mut m.topico)
+                .id(Id::new(("montagem-topico", tarefa)))
+                .font(forte(15.0))
+                .hint_text("O nome da coisa, em poucas palavras (vazio usa o título da tarefa)")
+                .desired_width(largura)
+                .margin(egui::Margin::symmetric(12, 8))
+                .char_limit(120)
+                .interactive(!m.salvando),
+        );
+        ui.add_space(4.0);
         ui.label(egui::RichText::new("A FRASE").font(tema::fonte_secao()).color(p.suave));
         let campo = tema::campo_mensagem(ui, &mut m.frase, 3, 160.0, id_frase, m.salvando);
         if std::mem::take(&mut m.focar) {
