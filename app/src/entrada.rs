@@ -291,7 +291,13 @@ impl Entrada {
         });
         ui.add_space(12.0);
         let sugestao = std::path::Path::new(self.pasta.trim()).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        tema::campo_mascarado(ui, "Nome do projeto", &mut self.projeto, if sugestao.is_empty() { "Ex.: loja-web" } else { &sugestao }, crate::mascara::Mascara::Nome);
+        tema::campo_mascarado(
+            ui,
+            "Nome do projeto",
+            &mut self.projeto,
+            if sugestao.is_empty() { "Ex.: loja-web" } else { &sugestao },
+            crate::mascara::Mascara::Nome,
+        );
         ui.add_space(22.0);
 
         let mut resultado = None;

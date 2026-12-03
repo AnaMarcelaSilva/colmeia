@@ -1169,9 +1169,6 @@ pub enum Icone {
     // O trilho da barra lateral.
     Grade,
     Painel,
-    Engrenagem,
-    Teclado,
-    Tema,
     // O quadro e as abas do topo.
     Coluna,
     Relogio,
@@ -1421,34 +1418,6 @@ pub fn desenhar_icone(pintor: &egui::Painter, c: Pos2, icone: Icone, cor: Color3
             let r = caixa(15.0, 13.0);
             pintor.rect_stroke(r, CornerRadius::same(3), traco, egui::StrokeKind::Middle);
             pintor.line_segment([r.left_top() + vec2(5.0, 0.0), r.left_bottom() + vec2(5.0, 0.0)], traco);
-        }
-        Icone::Engrenagem => {
-            for i in 0..6 {
-                let a = std::f32::consts::FRAC_PI_3 * i as f32;
-                let d = vec2(a.cos(), a.sin());
-                pintor.line_segment([c + d * 4.5, c + d * 7.0], Stroke::new(2.2, cor));
-            }
-            pintor.circle_stroke(c, 4.8, traco);
-            pintor.circle_filled(c, 1.6, cor);
-        }
-        Icone::Teclado => {
-            let r = caixa(16.0, 11.0);
-            pintor.rect_stroke(r, CornerRadius::same(2), traco, egui::StrokeKind::Middle);
-            for dx in [-4.5, -1.5, 1.5, 4.5] {
-                pintor.circle_filled(c + vec2(dx, -1.8), 0.9, cor);
-            }
-            pintor.line_segment([c + vec2(-3.5, 2.3), c + vec2(3.5, 2.3)], traco);
-        }
-        Icone::Tema => {
-            // Meio cheio, meio vazio: claro e escuro.
-            pintor.circle_stroke(c, 6.5, traco);
-            let metade: Vec<Pos2> = (0..=12)
-                .map(|i| {
-                    let a = std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * i as f32 / 12.0;
-                    c + vec2(6.5 * a.cos(), 6.5 * a.sin())
-                })
-                .collect();
-            pintor.add(Shape::convex_polygon(metade, cor, Stroke::NONE));
         }
         Icone::Coluna => {
             // Uma coluna com dois cartões.

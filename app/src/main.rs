@@ -1146,6 +1146,27 @@ impl Colmeia {
         self.carregar_branches();
     }
 
+    /// Uma página do menu do painel. Vinda de todos os projetos, ela passa a
+    /// olhar o workspace do painel; dentro dele (ou de um projeto dele), o
+    /// escopo fica como está.
+    fn abrir_pagina(&mut self, pagina: lateral::Pagina, ws: i64) {
+        let dentro = match self.escopo {
+            Escopo::Workspace(w) => w == ws,
+            Escopo::Projeto(id) => self.modelo.projetos.iter().any(|p| p.id == id && p.workspace_id == ws),
+            Escopo::Perfil => false,
+        };
+        self.tela = match pagina {
+            lateral::Pagina::Quadro => Tela::Quadro,
+            lateral::Pagina::Historico => Tela::Registro(registro::Aba::Historico),
+            lateral::Pagina::Daily => Tela::Registro(registro::Aba::Daily),
+            lateral::Pagina::Sprint => Tela::Registro(registro::Aba::Sprint),
+        };
+        self.abelha.resumo_aberto = false;
+        if !dentro {
+            self.mudar_escopo(Escopo::Workspace(ws));
+        }
+    }
+
     fn projeto_em_foco(&self) -> Option<&Projeto> {
         match self.escopo {
             Escopo::Projeto(id) => self.modelo.projetos.iter().find(|p| p.id == id),
@@ -1671,9 +1692,13 @@ impl Colmeia {
         let mut mudar_datas = false;
         let mut alternar_lousa = false;
         let mut barra_arranjo: Option<ArranjoBarra> = None;
+        // Com o painel aberto, as páginas ficam no menu dele: a barra mostra
+        // só os filtros e as ações da página.
+        let com_abas = !self.lateral.painel_visivel(ui.ctx());
         ui.horizontal(|ui| {
             ui.set_height(40.0);
             if !self.demo {
+                if com_abas {
                 let atual = match self.tela {
                     Tela::Conversas => 1,
                     Tela::Registro(registro::Aba::Historico) => 2,
@@ -1705,6 +1730,7 @@ impl Colmeia {
                 ui.interact(area, ui.id().with("dica-troca"), egui::Sense::hover())
                     .on_hover_text("Quadro, conversas, histórico (Ctrl+Shift+L), daily (Ctrl+Shift+D) e sprint");
                 ui.add_space(12.0);
+                }
                 if let Some(aba) = aba {
                     // O grupo da direita é medido antes: o chip "Ver" fica com o
                     // que sobra (cortado até um mínimo) e nada vai por cima dele.
@@ -2275,7 +2301,10 @@ impl Colmeia {
             Tela::Arquivos(ws) => lateral::Lugar::Arquivos(ws),
             Tela::Banco => lateral::Lugar::Banco,
             Tela::Conversas => lateral::Lugar::Conversas(self.conversas.escolhida),
-            Tela::Quadro | Tela::Registro(_) | Tela::Entrada(_) => lateral::Lugar::Quadro,
+            Tela::Registro(registro::Aba::Historico) => lateral::Lugar::Historico,
+            Tela::Registro(registro::Aba::Daily) => lateral::Lugar::Daily,
+            Tela::Registro(registro::Aba::Sprint) => lateral::Lugar::Sprint,
+            Tela::Quadro | Tela::Entrada(_) => lateral::Lugar::Quadro,
         };
         let vista = lateral::Vista {
             projetos: &self.modelo.projetos,
@@ -2389,6 +2418,7 @@ impl Colmeia {
                 Acao::Proximo => self.proximo_que_precisa(),
                 Acao::Linha => self.alternar_linha(),
                 Acao::Daily => self.abrir_daily(),
+                Acao::Pagina(pagina, ws) => self.abrir_pagina(pagina, ws),
                 // Com os comandos falados, o clique é para falar; o resumo fica no botão direito.
                 Acao::Abelha if self.falada.ouve() => {
                     self.abelha.resumo_aberto = false;

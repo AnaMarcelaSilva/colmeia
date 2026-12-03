@@ -65,6 +65,19 @@ pub enum Lugar {
     /// A tela das conversas, com a tarefa escolhida (ou nenhuma).
     Conversas(Option<i64>),
     Banco,
+    Historico,
+    Daily,
+    Sprint,
+}
+
+/// As páginas do workspace no topo do painel (a lousa, o conhecimento, as
+/// rotinas e os arquivos têm ação própria).
+#[derive(Clone, Copy, PartialEq)]
+pub enum Pagina {
+    Quadro,
+    Historico,
+    Daily,
+    Sprint,
 }
 
 /// O que a barra precisa ver da tela principal neste quadro.
@@ -147,6 +160,8 @@ pub enum Acao {
     Proximo,
     Linha,
     Daily,
+    /// Uma página do menu do painel, no workspace dado.
+    Pagina(Pagina, i64),
     /// A abelha foi clicada: abre ou fecha o resumo (ou, com os comandos
     /// falados, abre o microfone).
     Abelha,
@@ -469,8 +484,13 @@ impl Lateral {
         }
         ui.add_space(4.0);
 
+        let todos = v.escopo == Escopo::Perfil && v.lugar == Lugar::Quadro;
+        if botao_do_trilho(&mut ui, Icone::Grade, todos, 0).on_hover_text("Todos os projetos").clicked() {
+            self.ir_para_todos(saida);
+        }
+
         // Os quadrados rolam quando não cabem; os botões de baixo ficam.
-        let botoes = 40.0 + 21.0 + 3.0 * 50.0;
+        let botoes = 40.0 + 21.0 + 2.0 * 50.0;
         let altura = (ui.available_height() - botoes).max(50.0);
         egui::ScrollArea::vertical()
             .id_salt("trilho-workspaces")
@@ -523,10 +543,6 @@ impl Lateral {
         let (r, _) = ui.allocate_exact_size(vec2(TRILHO, 1.0), Sense::hover());
         ui.painter().hline(r.center().x - 14.0..=r.center().x + 14.0, r.center().y, Stroke::new(1.0, p.borda));
 
-        let todos = v.escopo == Escopo::Perfil && v.lugar == Lugar::Quadro;
-        if botao_do_trilho(&mut ui, Icone::Grade, todos, 0).on_hover_text("Todos os projetos").clicked() {
-            self.ir_para_todos(saida);
-        }
         if !v.demo && botao_do_trilho(&mut ui, Icone::Banco, v.lugar == Lugar::Banco, v.pedidos_banco).on_hover_text("Bancos de dados (Ctrl+Shift+K)").clicked()
         {
             saida.acoes.push(Acao::Bancos);
@@ -534,29 +550,6 @@ impl Lateral {
         if !v.demo && botao_do_trilho(&mut ui, Icone::Conversa, matches!(v.lugar, Lugar::Conversas(_)), 0).on_hover_text("Conversas com os agentes").clicked() {
             saida.acoes.push(Acao::Conversas(None));
         }
-        let atalhos = botao_do_trilho(&mut ui, Icone::Teclado, false, 0);
-        let atalhos = dica_fora_do_menu(atalhos, "Atalhos");
-        egui::Popup::menu(&atalhos).align(RectAlign::RIGHT_START).gap(10.0).show(|ui| {
-            ui.set_min_width(300.0);
-            // Na demonstração os atalhos de teclado ficam desligados; daqui, só o primeiro anda.
-            let itens = [
-                ("Próximo que precisa de você", "Ctrl+Shift+P", true),
-                ("Histórico", "Ctrl+Shift+L", !v.demo),
-                ("Daily", "Ctrl+Shift+D", !v.demo),
-                ("Bancos de dados", "Ctrl+Shift+K", !v.demo),
-            ];
-            for (i, (texto, tecla, ativa)) in itens.into_iter().enumerate() {
-                if tema::opcao_menu_com(ui, texto, Some(tecla), ativa) {
-                    saida.acoes.push(match i {
-                        0 => Acao::Proximo,
-                        1 => Acao::Linha,
-                        2 => Acao::Daily,
-                        _ => Acao::Bancos,
-                    });
-                    ui.close();
-                }
-            }
-        });
     }
 
     fn pe_do_trilho(&mut self, ui: &mut Ui, abelha: &mut Abelha, v: &Vista, com_abelha: bool, saida: &mut Saida) {
@@ -576,25 +569,8 @@ impl Lateral {
         }
         if !v.demo {
             egui::Popup::menu(&resposta).align(RectAlign::RIGHT_END).gap(10.0).show(|ui| {
-                ui.set_min_width(220.0);
-                for outro in v.perfis {
-                    let atual = v.perfil.is_some_and(|p| p.id == outro.id);
-                    if tema::opcao_menu(ui, &outro.nome, atual) {
-                        if !atual {
-                            saida.acoes.push(Acao::TrocarPerfil(outro.clone()));
-                        }
-                        ui.close();
-                    }
-                }
-                ui.separator();
-                if tema::opcao_menu(ui, "Criar perfil…", false) {
-                    saida.acoes.push(Acao::Entrada { criar: true });
-                    ui.close();
-                }
-                if tema::opcao_menu(ui, "Sair do perfil", false) {
-                    saida.acoes.push(Acao::Entrada { criar: false });
-                    ui.close();
-                }
+                ui.set_min_width(300.0);
+                menu_do_perfil(ui, v, saida);
             });
         }
 
@@ -610,86 +586,6 @@ impl Lateral {
                 saida.acoes.push(Acao::Atualizacao);
             }
         }
-
-        let tema_atual = botao_do_trilho(ui, Icone::Tema, false, 0);
-        let tema_atual = dica_fora_do_menu(tema_atual, &format!("Tema: {}", v.tema.nome()));
-        egui::Popup::menu(&tema_atual).align(RectAlign::RIGHT_END).gap(10.0).show(|ui| {
-            ui.set_min_width(160.0);
-            for opcao in tema::Escolha::TODAS {
-                if tema::opcao_menu(ui, opcao.nome(), opcao == v.tema) {
-                    if opcao != v.tema {
-                        saida.acoes.push(Acao::Tema(opcao));
-                    }
-                    ui.close();
-                }
-            }
-        });
-
-        let ajustes = botao_do_trilho(ui, Icone::Engrenagem, false, 0);
-        let ajustes = dica_fora_do_menu(ajustes, "Ajustes do perfil");
-        egui::Popup::menu(&ajustes).align(RectAlign::RIGHT_END).gap(10.0).show(|ui| {
-            ui.set_min_width(300.0);
-            let pode = v.pode && !v.demo;
-            let tempo = v.perfil.is_some_and(|p| p.tempo_agentes);
-            let aviso = v.perfil.is_some_and(|p| p.aviso_captura);
-            for (texto, ligado, acao) in [
-                ("Mostrar tempo dos agentes", tempo, Acao::TempoAgentes as fn(bool) -> Acao),
-                ("Avisar antes de capturar um terminal", aviso, Acao::AvisoCaptura as fn(bool) -> Acao),
-            ] {
-                let clicou = if pode {
-                    tema::opcao_menu(ui, texto, ligado)
-                } else {
-                    tema::opcao_menu_com(ui, texto, Some(if ligado { "ligado" } else { "desligado" }), false)
-                };
-                if clicou {
-                    saida.acoes.push(acao(!ligado));
-                    ui.close();
-                }
-            }
-            ui.separator();
-            let nome = v.perfil.map_or(api::NOME_DA_ABELHA, |p| p.mascote_nome.as_str());
-            let modelo = mascote::Modelo::do_codigo(v.perfil.map_or("", |p| p.mascote_modelo.as_str())).nome();
-            if tema::opcao_menu_com(ui, &format!("Abelha: {nome}"), Some(modelo), pode) {
-                saida.acoes.push(Acao::Mascote);
-                ui.close();
-            }
-            let fixa = v.perfil.is_some_and(|p| p.abelha_fixa);
-            let texto = "Fixar a abelha na área de trabalho";
-            let clicou = if pode { tema::opcao_menu(ui, texto, fixa) } else { tema::opcao_menu_com(ui, texto, Some("desligado"), false) };
-            if clicou {
-                saida.acoes.push(Acao::AbelhaFixa(!fixa));
-                ui.close();
-            }
-            ui.separator();
-            let ditado = if v.perfil.is_some_and(|p| p.ditado) { "ligado" } else { "desligado" };
-            if tema::opcao_menu_com(ui, "Ditado por voz", Some(ditado), pode) {
-                saida.acoes.push(Acao::Ditado);
-                ui.close();
-            }
-            if canal::voz::COMANDOS_FALADOS {
-                let comandos = if v.perfil.is_some_and(|p| p.voz.voz_comandos) { "ligados" } else { "desligados" };
-                if tema::opcao_menu_com(ui, "Comandos falados e voz da abelha", Some(comandos), pode) {
-                    saida.acoes.push(Acao::Voz);
-                    ui.close();
-                }
-            }
-            // A pergunta livre com IA está guardada (canal::voz::PERGUNTA_LIVRE).
-            if canal::voz::PERGUNTA_LIVRE {
-                let pergunta = if v.perfil.is_some_and(|p| p.voz.voz_ia) { "ligada" } else { "usa tokens" };
-                if tema::opcao_menu_com(ui, "Pergunta livre com IA", Some(pergunta), pode) {
-                    saida.acoes.push(Acao::PerguntaIA);
-                    ui.close();
-                }
-            }
-            ui.separator();
-            let procurar = v.atualizacao.procurar;
-            let texto = "Procurar versão nova ao abrir";
-            let clicou = if pode { tema::opcao_menu(ui, texto, procurar) } else { tema::opcao_menu_com(ui, texto, Some("desligado"), false) };
-            if clicou {
-                saida.acoes.push(Acao::ProcurarAtualizacao(!procurar));
-                ui.close();
-            }
-        });
 
         // Sem nada para o painel mostrar, o botão de abrir não aparece.
         if !self.vazio {
@@ -877,10 +773,31 @@ impl Lateral {
     }
 
     fn miolo(&mut self, ui: &mut Ui, grupo: &Grupo, v: &Vista, saida: &mut Saida) {
-        let p = cores();
         if !v.demo && grupo.id != 0 {
+            let no_workspace = v.escopo != Escopo::Perfil;
+            let espera = abelha::esperando(v.tarefas.iter().filter(|t| grupo.projetos.iter().any(|p| p.id == t.projeto_id)));
+            let paginas = [
+                (Pagina::Quadro, "Quadro", Icone::Grade, v.lugar == Lugar::Quadro && no_workspace, espera),
+                (Pagina::Historico, "Histórico", Icone::Relogio, v.lugar == Lugar::Historico, 0),
+                (Pagina::Daily, "Daily", Icone::Apresentar, v.lugar == Lugar::Daily, 0),
+                (Pagina::Sprint, "Sprint", Icone::Calendario, v.lugar == Lugar::Sprint, 0),
+            ];
+            for (i, (pagina, nome, icone, ativo, conta)) in paginas.into_iter().enumerate() {
+                let linha = item(ui, nome, Some(icone), ativo);
+                if conta > 0 {
+                    tema::contador(ui.painter(), linha.rect.right_center() - vec2(8.0, 0.0), conta, None);
+                }
+                if linha.clicked() {
+                    saida.acoes.push(Acao::Pagina(pagina, grupo.id));
+                }
+                // As conversas logo abaixo do quadro, como no trilho.
+                if i == 0 && item(ui, "Conversas", Some(Icone::Conversa), matches!(v.lugar, Lugar::Conversas(_))).clicked() {
+                    saida.acoes.push(Acao::Conversas(None));
+                }
+            }
+            secao(ui, "Do workspace");
             let dica = format!("Lousa do workspace {}: notas, código, imagens e ligações", grupo.nome);
-            if item(ui, "Lousa do workspace", Some(Icone::Lousa), v.lugar == Lugar::Lousa(grupo.id)).on_hover_text(dica).clicked() {
+            if item(ui, "Lousa", Some(Icone::Lousa), v.lugar == Lugar::Lousa(grupo.id)).on_hover_text(dica).clicked() {
                 saida.acoes.push(Acao::Lousa(grupo.id));
             }
             let sugestoes = v.sugestoes.get(&grupo.id).copied().unwrap_or(0);
@@ -904,10 +821,6 @@ impl Lateral {
             if linha.on_hover_text("Os arquivos dos projetos do workspace, só leitura: a árvore, a busca pelo nome e no código").clicked() {
                 saida.acoes.push(Acao::Arquivos(grupo.id));
             }
-            ui.add_space(6.0);
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-            ui.painter().hline(r.x_range().shrink(6.0), r.center().y, Stroke::new(1.0, p.borda));
-            ui.add_space(6.0);
         }
         // Barra de rolagem sólida e fina: aparece sempre que há mais embaixo
         // e não cobre as contagens à direita.
@@ -915,7 +828,7 @@ impl Lateral {
         ui.spacing_mut().scroll.bar_width = 6.0;
         egui::ScrollArea::vertical().id_salt("painel-arvore").auto_shrink([false, true]).show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-            secao(ui, "PROJETOS E O QUE ESTÁ RODANDO");
+            secao(ui, "Projetos");
             for (i, projeto) in grupo.projetos.iter().enumerate() {
                 if i > 0 {
                     ui.add_space(ENTRE_PROJETOS);
@@ -1106,7 +1019,7 @@ fn workspace_em_foco(v: &Vista) -> Option<i64> {
     match v.lugar {
         Lugar::Tarefa { id, .. } => v.tarefas.iter().find(|t| t.id == id).and_then(|t| do_projeto(t.projeto_id)),
         Lugar::Lousa(ws) | Lugar::Conhecimento(ws) | Lugar::Rotinas(ws) | Lugar::Arquivos(ws) => Some(ws),
-        Lugar::Quadro | Lugar::Banco | Lugar::Conversas(_) => match v.escopo {
+        Lugar::Quadro | Lugar::Banco | Lugar::Conversas(_) | Lugar::Historico | Lugar::Daily | Lugar::Sprint => match v.escopo {
             Escopo::Workspace(w) => Some(w),
             Escopo::Projeto(p) => do_projeto(p),
             Escopo::Perfil => None,
@@ -1334,8 +1247,154 @@ fn canto_do_contador(linha: Rect) -> egui::Pos2 {
 /// Item simples do painel (a lousa, o novo projeto).
 /// O título de uma seção do painel, em caixa alta.
 fn secao(ui: &mut Ui, texto: &str) {
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-    ui.painter().text(r.left_center() + vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, texto, tema::fonte_secao(), cores().suave);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+    ui.painter().text(r.left_bottom() + vec2(10.0, -7.0), egui::Align2::LEFT_BOTTOM, texto, FontId::proportional(11.5), cores().suave);
+}
+
+/// O menu do perfil: trocar de perfil, a aparência, o que vale para os
+/// agentes e para a abelha, os atalhos e a versão. Tudo o que antes ficava em
+/// três botões do trilho.
+fn menu_do_perfil(ui: &mut Ui, v: &Vista, saida: &mut Saida) {
+    let p = cores();
+    let pode = v.pode && !v.demo;
+    let nome = v.perfil.map_or("", |p| p.nome.as_str());
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.add_space(10.0);
+        ui.vertical(|ui| {
+            ui.label(egui::RichText::new(nome).font(tema::forte(13.5)).color(p.texto));
+            let n = v.perfis.len();
+            ui.label(
+                egui::RichText::new(if n == 1 { "1 perfil neste computador".to_string() } else { format!("{n} perfis neste computador") })
+                    .size(11.5)
+                    .color(p.suave),
+            );
+        });
+    });
+    ui.add_space(4.0);
+    tema::submenu(ui, "Trocar de perfil", |ui| {
+        ui.set_min_width(220.0);
+        for outro in v.perfis {
+            let atual = v.perfil.is_some_and(|p| p.id == outro.id);
+            if tema::opcao_menu(ui, &outro.nome, atual) {
+                if !atual {
+                    saida.acoes.push(Acao::TrocarPerfil(outro.clone()));
+                }
+                ui.close();
+            }
+        }
+        ui.separator();
+        if tema::opcao_menu(ui, "Criar perfil…", false) {
+            saida.acoes.push(Acao::Entrada { criar: true });
+            ui.close();
+        }
+    });
+
+    titulo_do_menu(ui, "Aparência");
+    tema::submenu(ui, &format!("Tema: {}", v.tema.nome()), |ui| {
+        ui.set_min_width(160.0);
+        for opcao in tema::Escolha::TODAS {
+            if tema::opcao_menu(ui, opcao.nome(), opcao == v.tema) {
+                if opcao != v.tema {
+                    saida.acoes.push(Acao::Tema(opcao));
+                }
+                ui.close();
+            }
+        }
+    });
+
+    titulo_do_menu(ui, "Agentes");
+    let tempo = v.perfil.is_some_and(|p| p.tempo_agentes);
+    let aviso = v.perfil.is_some_and(|p| p.aviso_captura);
+    for (texto, ligado, acao) in [
+        ("Mostrar tempo dos agentes", tempo, Acao::TempoAgentes as fn(bool) -> Acao),
+        ("Avisar antes de capturar um terminal", aviso, Acao::AvisoCaptura as fn(bool) -> Acao),
+    ] {
+        if opcao_ligada(ui, texto, ligado, pode) {
+            saida.acoes.push(acao(!ligado));
+            ui.close();
+        }
+    }
+
+    titulo_do_menu(ui, "A abelha");
+    let nome_abelha = v.perfil.map_or(api::NOME_DA_ABELHA, |p| p.mascote_nome.as_str());
+    let modelo = mascote::Modelo::do_codigo(v.perfil.map_or("", |p| p.mascote_modelo.as_str())).nome();
+    if tema::opcao_menu_com(ui, &format!("Abelha: {nome_abelha}"), Some(modelo), pode) {
+        saida.acoes.push(Acao::Mascote);
+        ui.close();
+    }
+    let fixa = v.perfil.is_some_and(|p| p.abelha_fixa);
+    if opcao_ligada(ui, "Fixar a abelha na área de trabalho", fixa, pode) {
+        saida.acoes.push(Acao::AbelhaFixa(!fixa));
+        ui.close();
+    }
+    let ditado = if v.perfil.is_some_and(|p| p.ditado) { "ligado" } else { "desligado" };
+    if tema::opcao_menu_com(ui, "Ditado por voz", Some(ditado), pode) {
+        saida.acoes.push(Acao::Ditado);
+        ui.close();
+    }
+    if canal::voz::COMANDOS_FALADOS {
+        let comandos = if v.perfil.is_some_and(|p| p.voz.voz_comandos) { "ligados" } else { "desligados" };
+        if tema::opcao_menu_com(ui, "Comandos falados e voz da abelha", Some(comandos), pode) {
+            saida.acoes.push(Acao::Voz);
+            ui.close();
+        }
+    }
+    // A pergunta livre com IA está guardada (canal::voz::PERGUNTA_LIVRE).
+    if canal::voz::PERGUNTA_LIVRE {
+        let pergunta = if v.perfil.is_some_and(|p| p.voz.voz_ia) { "ligada" } else { "usa tokens" };
+        if tema::opcao_menu_com(ui, "Pergunta livre com IA", Some(pergunta), pode) {
+            saida.acoes.push(Acao::PerguntaIA);
+            ui.close();
+        }
+    }
+
+    ui.separator();
+    tema::submenu(ui, "Atalhos", |ui| {
+        ui.set_min_width(300.0);
+        // Na demonstração os atalhos de teclado ficam desligados; daqui, só o primeiro anda.
+        let itens = [
+            ("Próximo que precisa de você", "Ctrl+Shift+P", true),
+            ("Histórico", "Ctrl+Shift+L", !v.demo),
+            ("Daily", "Ctrl+Shift+D", !v.demo),
+            ("Bancos de dados", "Ctrl+Shift+K", !v.demo),
+        ];
+        for (i, (texto, tecla, ativa)) in itens.into_iter().enumerate() {
+            if tema::opcao_menu_com(ui, texto, Some(tecla), ativa) {
+                saida.acoes.push(match i {
+                    0 => Acao::Proximo,
+                    1 => Acao::Linha,
+                    2 => Acao::Daily,
+                    _ => Acao::Bancos,
+                });
+                ui.close();
+            }
+        }
+    });
+    let procurar = v.atualizacao.procurar;
+    if opcao_ligada(ui, "Procurar versão nova ao abrir", procurar, pode) {
+        saida.acoes.push(Acao::ProcurarAtualizacao(!procurar));
+        ui.close();
+    }
+    if tema::opcao_menu(ui, "Sair do perfil", false) {
+        saida.acoes.push(Acao::Entrada { criar: false });
+        ui.close();
+    }
+}
+
+/// O título de um grupo do menu do perfil.
+fn titulo_do_menu(ui: &mut Ui, texto: &str) {
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        ui.label(egui::RichText::new(texto).size(11.5).color(cores().suave));
+    });
+    ui.add_space(2.0);
+}
+
+/// Uma opção que liga e desliga; sem poder mudar, diz só o estado.
+fn opcao_ligada(ui: &mut Ui, texto: &str, ligado: bool, pode: bool) -> bool {
+    if pode { tema::opcao_menu(ui, texto, ligado) } else { tema::opcao_menu_com(ui, texto, Some(if ligado { "ligado" } else { "desligado" }), false) }
 }
 
 fn item(ui: &mut Ui, texto: &str, icone: Option<Icone>, ativo: bool) -> Response {

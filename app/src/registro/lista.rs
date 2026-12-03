@@ -79,7 +79,8 @@ impl Registro {
             ui.add_space(8.0);
             ui.vertical(|ui| {
                 ui.set_width(150.0);
-                salvar = tema::campo_mascarado(ui, "Termina em", ate, "DD/MM/AAAA", crate::mascara::Mascara::Data).lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                salvar = tema::campo_mascarado(ui, "Termina em", ate, "DD/MM/AAAA", crate::mascara::Mascara::Data).lost_focus()
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
             });
             ui.add_space(12.0);
             ui.vertical(|ui| {
