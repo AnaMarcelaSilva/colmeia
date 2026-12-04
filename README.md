@@ -1,14 +1,16 @@
 # Colmeia
 
-Colmeia é um app desktop para coordenar vários agentes de IA de código trabalhando ao mesmo tempo.
+**Um quadro de tarefas para os seus agentes de IA de código.**
 
-Com um agente escrevendo testes, outro ajustando uma tela e outro investigando um bug, o trabalho passa a depender de quem acompanha todos eles. São muitos terminais abertos, contexto copiado de um lado para o outro e pouca visibilidade sobre qual agente está esperando uma resposta. A Colmeia reúne isso num só lugar. Cada projeto tem um quadro de tarefas, cada tarefa tem os seus agentes (Claude Code, Codex, Gemini CLI, OpenCode) com o terminal integrado, e uma abelha no canto da tela avisa quando algum deles precisa de você. O que acontece ao longo do dia fica registrado e pronto para a daily e para a sprint.
+Com um agente escrevendo testes, outro ajustando uma tela e outro investigando um bug, o difícil deixa de ser o código e passa a ser acompanhar todos eles: vários terminais abertos, contexto copiado de um lado para o outro e nenhuma pista de qual agente parou esperando você.
 
-![O quadro de um projeto: um agente escrevendo testes, outro esperando a sua resposta e as tarefas em revisão e concluídas](docs/imagens/quadro.png)
+A Colmeia junta isso numa janela só. Cada projeto tem um quadro, cada tarefa tem os seus agentes, cada um no seu terminal, e uma abelha avisa quando é a sua vez. O que acontece ao longo do dia fica registrado e pronto para a daily e para a sprint.
 
-Roda no Linux e no Windows e é de código aberto.
+- Funciona com **Claude Code**, **Codex**, **Gemini CLI** e **OpenCode**, na conta que você já tem em cada um.
+- De graça e de código aberto, para **Linux** e **Windows**.
+- Não abre porta de rede, e os seus dados ficam no seu computador.
 
-![A abelha-robô da Colmeia nos cinco estados: dormindo, trabalhando, aguardando você, bugado e comemorando](docs/imagens/abelha.gif)
+![A Visão geral de um workspace: quem espera você, os agentes rodando, o quadro resumido em barras e a daily](docs/imagens/visao.webp)
 
 ## Instalação
 
@@ -36,27 +38,23 @@ Os dados ficam em `~/.local/share/colmeia/` no Linux e em `%LOCALAPPDATA%\Colmei
 
 ## Primeiros passos
 
-Na primeira execução, a Colmeia pede a criação de um perfil. Perfis separam contextos, como trabalho e estudo, cada um com os seus projetos, contas de IA e tema (escuro, fosco, claro ou leitura). A Colmeia detecta as ferramentas de IA instaladas, e cada uma pode usar a conta do sistema ou uma conta exclusiva do perfil.
+1. **Crie um perfil.** Perfis separam contextos, como trabalho e estudo, cada um com os seus workspaces, projetos, bancos, contas de IA e tema. A Colmeia encontra as ferramentas de IA instaladas, e cada uma pode usar a conta do sistema ou uma conta só do perfil.
+2. **Adicione um projeto.** Pode ser um repositório git ou qualquer pasta, que não é alterada. Os projetos ficam agrupados por workspace na barra lateral.
+3. **Crie uma tarefa e chame um agente.** Em "+ Nova tarefa", abra a tarefa e clique em **+ Agente**. O terminal abre dentro da tarefa: dá para digitar direto nele ou usar a caixa de mensagem embaixo, que aceita imagens coladas e lembra das mensagens anteriores com a seta para cima.
 
-Em seguida, adicione um projeto. Pode ser um repositório git ou qualquer pasta, que não é alterada ao ser adicionada.
-
-Para falar com um agente, crie uma tarefa em "+ Nova tarefa", abra a tarefa e clique em **Adicionar agente**. O terminal do Claude Code abre dentro da tarefa. É possível digitar diretamente nele ou usar a caixa de mensagem embaixo, que envia com Enter (Shift+Enter quebra a linha), aceita imagens coladas e lembra das mensagens anteriores com a seta para cima.
-
-Os cartões podem ser arrastados entre colunas, e o botão direito (ou o "⋯") mostra as demais ações.
-
-Na barra lateral, os projetos ficam agrupados por workspace. Clicar no nome do workspace mostra todos os projetos dele juntos, e a seta ao lado recolhe o grupo. Um workspace recolhido continua sinalizando, com um ponto colorido, quando algum agente dele precisa de você.
+Daí em diante o cartão anda sozinho pelo quadro, e a abelha avisa quando algum agente precisa de você.
 
 ## O que dá para fazer
 
-### Quadro e agentes
+### Visão geral e quadro
 
-Numa tarefa de repositório git, o agente pode trabalhar direto na pasta do projeto ou numa cópia isolada, um git worktree na branch da tarefa. Assim, dois agentes não interferem no trabalho um do outro.
+![O quadro de um projeto com as colunas Backlog, Agente trabalhando, Aguardando você, Revisão e Concluído](docs/imagens/quadro.webp)
 
-Uma tarefa pode ter vários agentes. O que está em foco aparece em tempo real e os outros viram miniaturas. Se você começou uma conversa com o Claude Code no IntelliJ ou num terminal, **Retomar conversa** lista as que ele guardou para aquela pasta e retoma de onde parou.
+A **Visão geral** do workspace mostra, num olhar, quem espera a sua resposta, o que está rodando, o quadro em barras e a daily. O logo da Colmeia leva à visão de todos os projetos juntos.
 
-O cartão mostra o que cada agente está fazendo, com a mesma cor e o mesmo texto no quadro, no painel e na abelha.
+Cada projeto tem um **quadro** com as colunas Backlog, Agente trabalhando, Aguardando você, Revisão e Concluído. O cartão muda de coluna sozinho conforme o estado dos agentes e mostra a última linha de cada um; se você mover o cartão, ele fica onde você pôs. A etiqueta sai do começo da branch (funcionalidade, correção, docs), sem nada para configurar.
 
-| Estado | Como aparece |
+| Estado do agente | Como aparece |
 | --- | --- |
 | Trabalhando | ponto verde e a última linha do terminal |
 | Pede aprovação | "Parece pedir aprovação · desde 14:32" |
@@ -65,71 +63,81 @@ O cartão mostra o que cada agente está fazendo, com a mesma cor e o mesmo text
 | Parado | "Parado desde 14:10" |
 | Terminou ou deu erro | "Terminou às 14:40", "Parou com erro (código 1) às 14:40" |
 
-O estado "Sua vez" é uma estimativa. Depois de alguns segundos sem saída, a Colmeia considera que o agente terminou e aguarda você, por isso a tela usa "parece" ([decisão 0005](docs/decisoes/0005-estado-do-agente-por-heuristica.md)). O cartão se move automaticamente entre "Agente trabalhando" e "Aguardando você"; quando todos os agentes da tarefa terminam bem, vai para Revisão, e quando um agente com papel revisor termina bem, para Concluído. Se você mover o cartão, ele fica onde você pôs. Se você parar um agente pela tela, a Colmeia pergunta o que fazer com a tarefa. A marca "sozinha" no cartão diz em que ponto desse caminho ele está.
+O "Sua vez" é uma estimativa feita pela saída do terminal, por isso a tela diz "parece" ([decisão 0005](docs/decisoes/0005-estado-do-agente-por-heuristica.md)). Ctrl+Shift+P leva direto ao próximo agente que espera você.
 
-Ao lado do nome do projeto, o resumo ("2 esperam você · 1 trabalhando · 1 com erro") destaca no quadro só as tarefas de cada grupo. A etiqueta do cartão sai do começo da branch (funcionalidade, correção, docs, main), sem nada para configurar. O Concluído mostra só o que terminou hoje; o resto fica no Histórico.
+### A tarefa e os agentes
 
-Quando algo precisa de você em outra tarefa, aparece um aviso no rodapé. Com a janela em segundo plano, o título vira "Colmeia · 2 esperando você". Ctrl+Shift+P leva direto ao próximo agente que está esperando.
+![Uma tarefa com três agentes: Claude Code, Codex e Gemini CLI, cada um no seu terminal, e a caixa de mensagem embaixo](docs/imagens/tarefa.webp)
 
-### A abelha e a abelha fixa
+Uma tarefa pode ter vários agentes, de ferramentas diferentes, lado a lado no mosaico. Numa tarefa de repositório git, cada agente pode trabalhar numa cópia isolada (um git worktree na branch da tarefa), para um não atrapalhar o outro. Se você começou uma conversa com o Claude Code fora da Colmeia, **Retomar conversa** continua de onde parou.
 
-A abelha no pé da barra lateral resume o perfil: dorme, trabalha, espera você, dá erro ou comemora, e o clique abre o que está acontecendo. Em Ajustes, **Abelha** escolhe o acabamento dela entre cinco (Colmeia, Clássica, Redonda, Favo e Zangão) e o nome, Colmeia por padrão, que aparece no resumo e nos balões.
+A tarefa abre em abas:
 
-**Fixar a abelha na área de trabalho** abre o `colmeia-abelha`, um programa à parte, pequeno e sem moldura, sempre por cima e em todas as áreas de trabalho, que continua lá com a janela da Colmeia fechada (o núcleo segue rodando). Parada, ela mostra um ponto da cor do que mais pede você, ou um contador vermelho com os erros. O clique abre o resumo ("2 esperam você · 1 trabalhando · 0 com erro"), que fica até você fechar, com a tarefa que pede você, Abrir a Colmeia e Desafixar. Quando um agente espera você, dá erro ou uma tarefa é concluída, um balão sai dela e some em 8 s (parado com o mouse em cima). Abrir e Ver o erro levam à tarefa na janela aberta ou abrem a Colmeia já nela. Sem mexer no computador por 15 minutos, ao voltar ela mostra "Enquanto você esteve fora" com o que aconteceu nesse tempo (só no X11). Clicar numa tarefa do resumo abre a conversa com o agente dela ali mesmo: as frases dele e as suas em balões, as ferramentas numa linha que abre no clique, o pedido de aprovação com os botões, e a janela cresce puxando pelo canto. A abelha se arrasta e lembra onde ficou, e só redesenha quando algo muda. No Wayland ela fica por cima só onde o compositor deixa, como uma janela comum ([decisão 0013](docs/decisoes/0013-abelha-fixa-em-programa-a-parte.md)).
+- **Terminal**: os agentes em fichas, com o contexto usado de cada um, e o mosaico a um clique.
+- **Arquivos**: a pasta da tarefa em modo somente leitura, com busca por nome e por texto e o que o agente mudou contra a branch base. Daí dá para enviar a branch e abrir o PR.
+- **Lousa**, **Navegador e Play**, **Descrição** (o que o agente escreveu ao terminar) e **Linha do tempo**.
 
-### Ditado por voz
+Todo Claude Code aberto pela Colmeia recebe ferramentas próprias via MCP, restritas à tarefa dele: lê e complementa a nota, anexa imagens, usa o navegador da tarefa, escreve na lousa e pede consultas ao banco. Codex, Gemini e OpenCode ainda não recebem essas ferramentas.
 
-Em Ajustes, **Ditado por voz** (desligado por padrão) mostra o tamanho do modelo (148 MB) e, se você aceitar, baixa uma vez o Whisper base multilíngue do repositório oficial do whisper.cpp, com barra de progresso e Cancelar. O arquivo é conferido pelo SHA-256 antes de ser usado. Ligado, aparece um microfone ao lado do Enviar na caixa de mensagem da tarefa: clique para começar e de novo para parar, ou segure Ctrl+Shift+M enquanto fala. Com o microfone aberto, o botão fica vermelho e a dica diz "Microfone ligado". O texto entra na caixa para você revisar e nunca é enviado sozinho. Em "Modelo de transcrição" dá para trocar pelo Whisper small (488 MB, mais preciso e mais lento), baixado e conferido do mesmo jeito; o Whisper sempre transcreve em português, com os nomes da abelha, dos projetos e das tarefas do perfil como vocabulário ([decisão 0017](docs/decisoes/0017-voz-paciente-e-precisa.md)).
+### Conversas
 
-A transcrição roda no computador, em português, sem internet e sem tokens. Ela fica no `colmeia-voz`, um programa à parte que abre só quando você usa o microfone e sai sozinho depois de 2 minutos parado, levando o modelo da memória. O áudio fica só na memória dele e nunca é gravado ([decisão 0014](docs/decisoes/0014-ditado-em-processo-a-parte.md)).
+![A tela Conversas: as tarefas que esperam você em cima e a conversa do agente ao lado](docs/imagens/conversas.webp)
 
-### Pergunta livre com IA
+Todas as tarefas numa lista, as que esperam você em cima, com a conversa do agente ao lado: as frases dele e as suas, as ferramentas que ele usou e os pedidos de aprovação com os botões. **+ Nova conversa** abre um agente num projeto sem criar tarefa no quadro; se a conversa crescer, **Virar tarefa** a leva para lá.
 
-A **pergunta livre com IA** é uma opção à parte em Ajustes, desligada porque usa tokens. Ligada, o que você escreve na caixa do resumo da abelha vira uma pergunta sobre o andamento ("o que eu fiz hoje?", "o que falta na sprint?"). O núcleo manda ao Claude Code, num pedido só e sem ferramentas, a pergunta e um retrato curto do perfil: as tarefas com o estado, os agentes, as frases da reunião e o que aconteceu hoje, nunca o terminal, senhas ou bancos. A resposta, curta, aparece no balão. Nada disso é guardado ([decisão 0016](docs/decisoes/0016-pergunta-livre-com-ia.md)).
+### A abelha
 
-### Histórico, daily e sprint
+![A abelha-robô da Colmeia nos cinco estados: dormindo, trabalhando, aguardando você, bugado e comemorando](docs/imagens/abelha.gif)
 
-![A apresentação da daily: o slide de uma tarefa com a nota, os números, o que foi feito e as fotos](docs/imagens/apresentacao.png)
+A abelha no pé da barra lateral resume o perfil: dorme, trabalha, espera você, dá erro ou comemora. Embaixo dela fica o uso do plano (contexto, 5 horas e semana), e o clique mostra o que está acontecendo, tarefa por tarefa. Em Ajustes dá para escolher entre cinco acabamentos (Colmeia, Clássica, Redonda, Favo e Zangão) e o nome dela.
 
-Tudo o que acontece nas tarefas vira um registro. O **Histórico** junta as tarefas concluídas por dia (Hoje, Ontem, as datas), com busca. Ao escolher uma, ele mostra o que aconteceu nela dia a dia, com as capturas em miniatura, e deixa reabrir ou abrir a tarefa. A **daily** é o roteiro da fala, um bloco por projeto, na ordem da barra lateral, como você fala na reunião. Dentro do bloco, uma linha por tarefa com o estado, o título e a nota que o agente deixou quando ela foi para Revisão ou Concluído ("Escrevendo a frase…" enquanto ele escreve). Uma nota de uma linha segue o título; uma nota com itens fica embaixo dele, item a item, do jeito que foi escrita. O dia, quando não é hoje, e o que pede atenção (esperando você, parou com erro) viram selos na linha, e o alto da página conta quantas tarefas esperam a sua resposta. O lápis aparece com o mouse em cima e edita a nota ali mesmo: Enter salva, Shift+Enter quebra a linha, Esc desfaz, e uma linha começada com "1." ou "-" vira item. "Copiar texto" entrega o texto montado das notas, em blocos, com as tarefas que esperam resposta no fim, e o botão direito tem Abrir a tarefa, Ver na apresentação e Tirar desta daily (a tarefa continua na sprint). A **sprint** tem datas fixas: a primeira vai de sexta a quinta, o dia da reunião, e as próximas seguem o mesmo ritmo, com as datas editáveis e setas para voltar às anteriores. Cada **assunto** é uma seção que recolhe, com "Sem assunto" no fim; arraste a tarefa até a seção (mesmo recolhida) para mudar o assunto, e o lápis da linha edita o título e a descrição só nesta sprint, em linguagem de quem não é técnico. A tarefa, o quadro e a daily continuam como estão, e o projeto da tarefa não muda. Cada tarefa é uma faixa com o título e o estado à esquerda e a frase à direita; com o mouse em cima aparecem o lápis, "Apresentar a partir desta tarefa" e o X de **Tirar desta sprint** (a tarefa sai da página, do texto e da apresentação só dessa sprint, e volta pela lista "Tiradas desta sprint"). Cada assunto pode ter a **fala dele**: com o mouse no cabeçalho, "+ Texto" abre a caixa para você escrever e "Gerar texto" pede ao Claude Code um texto curto só com as tarefas do assunto que ficaram na sprint; a fala aparece entre o cabeçalho e as tarefas, entra no texto copiado e dá para editar, gerar de novo ou apagar. **Gerar com IA** pede ao Claude Code, sem terminal, que reescreva títulos, descrições e assuntos do jeito que você disser ("agrupe por cliente e escreva para o gerente"); a proposta aparece ao lado de como está e só muda algo se você aceitar. Usa tokens da sua conta do Claude Code. O chip Período também mostra 7 ou 14 dias, o mês ou as datas que você escolher, e o "⋯" exporta em Markdown com as capturas. As três funcionam por projeto, por workspace ou para o perfil inteiro.
+![A abelha fixa na área de trabalho, com o resumo aberto por cima de outra janela](docs/imagens/abelha-fixa.webp)
 
-O tempo que cada agente trabalhou e esperou fica oculto por padrão, inclusive no texto copiado e na exportação. A opção "Mostrar tempo dos agentes", guardada por perfil, exibe esses números quando necessário ([decisão 0010](docs/decisoes/0010-tempo-dos-agentes-opcional.md)).
+**Fixar a abelha na área de trabalho** abre a abelha num programa à parte, pequeno e sempre por cima, que continua lá mesmo com a janela da Colmeia fechada. Quando um agente espera você, dá erro ou termina, sai um balão dela. O clique abre o resumo e, ali mesmo, a conversa com o agente ([decisão 0013](docs/decisoes/0013-abelha-fixa-em-programa-a-parte.md)). No Wayland ela fica por cima só onde o compositor deixa.
 
-O **modo apresentação** (F5) foi feito para a reunião. Ele exibe a daily ou a sprint em tela cheia, com uma capa e um slide por bloco: o projeto (ou o assunto da sprint) como título e as tarefas dele com as notas, uma embaixo da outra. Um bloco que não cabe segue em partes, sem cortar tarefa. As tarefas com fotos, vídeos ou lousa ganham o slide delas logo depois do bloco; qualquer outra abre em detalhe com um clique ou Enter (Esc volta ao bloco). No slide da tarefa a nota vem logo abaixo do título, escrita com N em markdown, e a lista do que foi feito fica no fim, recolhida. O slide da tarefa também aceita fotos e vídeos com A ou arrastando o arquivo para a janela. Fotos JPEG perdem o EXIF no caminho. Enquanto você apresenta, nenhum aviso aparece na tela.
+### Daily, sprint e apresentação
 
-![A linha do tempo: o cabeçalho do dia com os números e um cartão por tarefa, com as miniaturas](docs/imagens/linha-do-tempo.png)
+![A daily: a pauta por projeto à esquerda e a tarefa escolhida à direita, com a frase e o andamento](docs/imagens/daily.webp)
 
-### Pedir ao agente, navegador e arquivos
+Ao terminar, o agente deixa a **nota** da tarefa: o que mudou, como testou e o que falta. A **daily** é a pauta da reunião, um bloco por projeto na ordem em que você fala, com a tarefa inteira ao lado. A **sprint** agrupa as tarefas por assunto, com datas fixas e títulos que você reescreve para quem não é técnico. **Gerar com IA** propõe títulos e assuntos e só muda algo se você aceitar.
 
-Da daily, da sprint ou do slide (P), é possível fazer um pedido ao agente de uma tarefa sem abrir o terminal, como "traga o total de testes e complemente a nota" ou "capture prints das telas prontas". O pedido aguarda o agente concluir o que está fazendo, e a resposta é incorporada à nota.
+O **modo apresentação** (F5) mostra a daily ou a sprint em tela cheia, com um slide por bloco e as fotos, vídeos e lousa de cada tarefa. Enquanto você apresenta, nenhum aviso aparece na tela. O **Histórico** guarda tudo o que foi concluído, dia a dia, com busca.
 
-Todo Claude Code iniciado pela Colmeia recebe ferramentas próprias via MCP, restritas à sua tarefa. Com elas o agente lê a tarefa e a nota, complementa a nota, anexa imagens, usa o navegador da tarefa, escreve na lousa e pede consultas ao banco. Codex, Gemini e OpenCode ainda não recebem essas ferramentas.
+O tempo que cada agente trabalhou fica escondido por padrão e aparece só se você ligar "Mostrar tempo dos agentes" ([decisão 0010](docs/decisoes/0010-tempo-dos-agentes-opcional.md)).
 
-A tarefa abre em abas: **Terminal** (os agentes em fichas em cima do terminal em foco, com o contexto usado num anel, e o mosaico a um clique), **Arquivos**, **Lousa**, **Navegador e Play**, **Descrição** (o que o agente escreveu ao terminar) e **Linha do tempo** (só os eventos dela). Trocar de aba não muda o tamanho do terminal.
+### Lousa, conhecimento e rotinas
 
-O **navegador da tarefa** é um Chrome com perfil próprio, separado do seu, que abre ao lado da janela e pode ser capturado com Ctrl+Shift+B. A aba **Arquivos** (Ctrl+Shift+E) mostra a pasta da tarefa em modo somente leitura: a árvore, a busca por nome (Ctrl+P) e por texto no código (Ctrl+Shift+F), o arquivo com o número da linha e o que o agente mudou contra a branch base. Para editar, o botão abre no IntelliJ, na linha. Ela pede confirmação antes de mostrar `.env` e chaves, e a busca por texto não olha esses arquivos. No "Mudou", a faixa da branch envia a branch ao origin e abre a página do PR no GitHub; com o `gh` instalado e logado, mostra o PR e os checks dele.
+![A lousa do workspace: notas, uma tabela, cartões de tarefa ao vivo e as setas entre eles](docs/imagens/lousa.webp)
+
+Cada workspace tem uma **lousa**, e cada tarefa também: um quadro livre para notas em markdown, código, tabelas, imagens e cartões de tarefa ao vivo, ligados por setas. O agente também escreve nela, e o que ele acrescenta aparece na hora. Com F5, a lousa vira apresentação seguindo as setas.
+
+A **base de conhecimento** do workspace guarda notas que todo agente que começa ali recebe; os agentes podem sugerir notas, que só valem depois que você aprova. As **rotinas** são pedidos aos agentes que rodam sozinhos no horário marcado.
+
+### Bancos de dados
+
+![A tela de bancos: a árvore da conexão aberta até as tabelas, o console e a prévia de uma tabela](docs/imagens/bancos.webp)
+
+Cada perfil guarda as suas conexões de PostgreSQL, MySQL/MariaDB, SQLite e SQL Server (experimental). A árvore vai da conexão até as colunas, e clicar num banco já o escolhe para o console. O console roda a instrução sob o cursor com Ctrl+Enter e sugere palavras do SQL e nomes de tabelas, tudo local e sem IA.
+
+Toda conexão começa **somente leitura**. Para alterar dados é preciso ligar "Permitir alterações", e cada alteração pede confirmação com a instrução completa na tela. O agente pode pedir uma consulta de leitura: o pedido abre com a instrução travada, você pode rodar antes no seu console e só então aprova. As senhas ficam no chaveiro do sistema, nunca no banco da Colmeia nem nos logs ([decisão 0009](docs/decisoes/0009-bancos-chaveiro-e-somente-leitura.md)).
 
 ### Rodar o projeto (Play)
 
-Como no IntelliJ, cada projeto tem **configurações de execução**: um comando do shell, a pasta onde ele roda e as variáveis de ambiente. A Colmeia traz as configurações do IntelliJ (Go, Go test, Flutter, npm e Shell, de `.idea/workspace.xml` e `.run/`) e sugere as do `package.json`, do `Makefile`, do Cargo e do Go. O botão **Rodar** fica no quadro do projeto e na aba Navegador e Play da tarefa (lá, roda na pasta da tarefa); a saída aparece num painel embaixo (na tarefa, dentro da aba), com Parar e Rodar de novo, e quem roda é o núcleo: fechar a janela não para o programa. Shift+F10 roda e Ctrl+F2 para.
+Como no IntelliJ, cada projeto tem configurações de execução: o comando, a pasta e as variáveis de ambiente. A Colmeia traz as configurações do IntelliJ e sugere as do `package.json`, do `Makefile`, do Cargo e do Go. A saída aparece num painel embaixo, com Parar e Rodar de novo. Shift+F10 roda e Ctrl+F2 para.
 
-### Lousa
+### Ditado por voz
 
-![A lousa do workspace: notas em markdown, um trecho de terminal, uma tabela, um cartão de tarefa e as ligações tracejadas entre eles](docs/imagens/lousa.png)
+Em Ajustes, **Ditado por voz** (desligado por padrão) baixa uma vez o Whisper, conferido pelo SHA-256, e põe um microfone na caixa de mensagem. A transcrição roda no seu computador, em português, sem internet e sem tokens, e o texto entra na caixa para você revisar antes de enviar. O áudio fica só na memória e nunca é gravado ([decisão 0014](docs/decisoes/0014-ditado-em-processo-a-parte.md)).
 
-Cada workspace tem uma lousa, e cada tarefa também (Ctrl+Shift+Q). É um quadro livre para notas em markdown, trechos de código, imagens, vídeos e cartões de tarefa ao vivo, ligados por setas.
+### Temas
 
-Clique duplo no vazio cria uma nota, e N, T, C, I e K criam outros itens onde está o mouse. Para ligar dois itens, puxe a bolinha que aparece na borda de um até o outro, ou selecione os dois com Shift e use o botão de ligação. O agente também pode escrever na lousa da tarefa, e o conteúdo novo aparece imediatamente, destacado. Com F5, a lousa vira apresentação, seguindo as setas.
+![O quadro no tema claro](docs/imagens/tema-claro.webp)
 
-### Banco de dados
+Quatro temas: **Escuro** (o padrão), **Fosco**, **Claro** e **Leitura**. Em Aparência dá para escolher também a força do favo no fundo e deixar os cartões sólidos.
 
-![A tela de bancos: a árvore com a conexão loja-web-dev aberta até as colunas da tabela pedidos e o console com um SELECT e a grade de resultado](docs/imagens/banco.png)
+### Onde a Colmeia usa IA por conta própria
 
-Cada perfil guarda as suas conexões de PostgreSQL, MySQL/MariaDB, SQLite e SQL Server (este ainda experimental), em Ctrl+Shift+K. O painel da barra lateral mostra os pedidos dos agentes esperando você e as conexões por pasta, com filtro. A árvore vai da conexão até as colunas, carregada sob demanda, e o console executa a instrução sob o cursor com Ctrl+Enter. O console sugere palavras do SQL e os nomes que a árvore já abriu, tudo local e sem IA (Tab ou Enter aceita, Esc fecha, Ctrl+Espaço chama).
-
-As senhas ficam no chaveiro do sistema e nunca são gravadas no banco da Colmeia nem nos logs. Sem chaveiro disponível, a senha é solicitada ao conectar e mantida apenas em memória.
-
-Toda conexão começa em modo somente leitura. Para alterar dados é preciso ligar "Permitir alterações", e, ainda assim, cada alteração exige confirmação com a instrução completa na tela. O agente pode pedir consultas de leitura numa conexão em que você liberou isso, que só são executadas após a sua aprovação na tela. O pedido abre por inteiro, com a instrução travada, e "Rodar para mim antes" mostra no seu console o que o agente vai receber. A linha do tempo registra que houve consulta, nunca o SQL nem o resultado ([decisão 0009](docs/decisoes/0009-bancos-chaveiro-e-somente-leitura.md)).
+Além dos agentes que você abre, a Colmeia só usa IA quando você pede ou deixa ligado, sempre com a sua conta do Claude Code: a montagem da reunião de cada tarefa (desliga no "⋯" da daily), **Gerar com IA** na sprint e a **pergunta livre** à abelha, que é desligada por padrão ([decisão 0016](docs/decisoes/0016-pergunta-livre-com-ia.md)).
 
 ## Atalhos
 
@@ -145,7 +153,7 @@ Os atalhos próprios da Colmeia usam **Ctrl+Shift+letra** e não são repassados
 | Ctrl+Shift+M (segurar) | Com o ditado ligado, ouve enquanto você segura e põe o texto na caixa de mensagem |
 | Ctrl+1 … Ctrl+6 | Abas da tarefa |
 | Ctrl+P / Ctrl+Shift+F | Na aba Arquivos, busca pelo nome / pelo texto |
-| Ctrl+Esc | Volta ao quadro |
+| Ctrl+Esc | Sai da tarefa e volta para onde você estava |
 | Enter, Shift+Enter ou Ctrl+Enter, ↑ ↓ | Na caixa de mensagem, envia, quebra a linha e navega pelas mensagens anteriores |
 | Ctrl+Enter, Esc | No console de banco, executa e cancela |
 | F5 / Shift+F5 | Apresenta / retoma do último slide |
