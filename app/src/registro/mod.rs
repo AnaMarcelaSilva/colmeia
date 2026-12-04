@@ -119,6 +119,8 @@ pub enum Acao {
 /// O que o leitor em tela cheia pede à tela principal.
 pub enum PedidoCheio {
     Sair,
+    /// O tema escolhido na Aparência do rodapé (vai para o perfil).
+    Tema(tema::Escolha),
     /// Q: a lousa da reunião no lugar da página.
     Lousa,
 }
@@ -881,6 +883,17 @@ impl Registro {
             leitor::OpcoesPauta { compacta: true, arrastavel: self.conectado, assuntos: fixa, daily, sprint_fixa: fixa, conectado: self.conectado, recorte };
         let mut pedidos = Vec::new();
         let mut fechar = false;
+        // Com cartões sólidos, a pauta também ganha fundo: o favo não passa
+        // por baixo dos nomes das tarefas.
+        if tema::cartoes_solidos() {
+            ui.painter().rect(
+                esquerda.expand2(vec2(12.0, 10.0)),
+                CornerRadius::same(16),
+                p.superficie,
+                egui::Stroke::new(1.0, p.borda.gamma_multiply(0.6)),
+                egui::StrokeKind::Inside,
+            );
+        }
         let mut lista = ui.new_child(egui::UiBuilder::new().max_rect(esquerda).layout(egui::Layout::top_down(egui::Align::Min)));
         lista.label(RichText::new("PAUTA").size(11.5).strong().color(p.suave));
         lista.add_space(8.0);
@@ -914,7 +927,7 @@ impl Registro {
         }
         // A barra de baixo: o título, "n de m" e as teclas.
         let pintor = ui.painter();
-        pintor.rect_filled(barra, 0.0, p.superficie.gamma_multiply(0.85));
+        pintor.rect_filled(barra, 0.0, tema::fundo_de_cartao(p.superficie.gamma_multiply(0.85), p.superficie));
         pintor.line_segment([barra.left_top(), barra.right_top()], egui::Stroke::new(1.0, p.borda));
         let mut x = barra.left() + 20.0;
         let y = barra.center().y;
@@ -923,7 +936,48 @@ impl Registro {
         x += g.size().x + 16.0;
         let total = deck.slides.iter().filter(|s| !s.removida).count();
         let g = pintor.layout_no_wrap(format!("{} de {total} apresentadas", deck.apresentadas), FontId::proportional(12.5), p.suave);
+        let largura_n = g.size().x;
         pintor.galley(egui::pos2(x, y - g.size().y / 2.0), g, p.suave);
+        x += largura_n + 20.0;
+        // A aparência na hora da reunião: o tema, a força do favo e os
+        // cartões sólidos, sem sair da tela cheia.
+        let mut tema_pedido = None;
+        let caixa_ap = egui::Rect::from_min_max(egui::pos2(x, barra.top() + 6.0), egui::pos2(x + 160.0, barra.bottom() - 6.0));
+        let mut ap = ui.new_child(egui::UiBuilder::new().max_rect(caixa_ap).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        let botao = ap
+            .add(
+                egui::Button::new(RichText::new("Aparência").size(12.5).color(p.texto))
+                    .fill(Color32::TRANSPARENT)
+                    .stroke(egui::Stroke::new(1.0, p.borda))
+                    .corner_radius(CornerRadius::same(tema::RAIO_CONTROLE))
+                    .min_size(vec2(0.0, 26.0)),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Tema, favo do fundo e cartões");
+        botao.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "aparencia do leitor"));
+        egui::Popup::menu(&botao)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.set_min_width(300.0);
+                ui.spacing_mut().item_spacing.y = 8.0;
+                ui.label(RichText::new("Tema").color(p.suave).size(12.0));
+                let atual = tema::escolha_atual();
+                let i = tema::Escolha::TODAS.iter().position(|e| *e == atual).unwrap_or(0);
+                if let Some(n) = tema::segmentado(ui, &tema::Escolha::TODAS.map(|e| e.nome()), i) {
+                    tema_pedido = Some(tema::Escolha::TODAS[n]);
+                }
+                ui.label(RichText::new("Favo do fundo").color(p.suave).size(12.0));
+                let forca = tema::forca_do_favo();
+                let solidos = tema::cartoes_solidos();
+                let i = tema::ForcaFavo::TODAS.iter().position(|f| *f == forca).unwrap_or(2);
+                if let Some(n) = tema::segmentado(ui, &tema::ForcaFavo::TODAS.map(|f| f.curto()), i) {
+                    tema::definir_fundo(tema::ForcaFavo::TODAS[n], solidos);
+                }
+                if tema::opcao_menu(ui, "Cartões sólidos sobre o favo", solidos) {
+                    tema::definir_fundo(forca, !solidos);
+                }
+            });
+        let pintor = ui.painter();
         let teclas = [("↑↓", "tarefa"), ("←→", "imagem"), ("espaço", "apresentada"), ("Enter", "abrir"), ("Q", "lousa"), ("Esc", "sair")];
         let mut xr = barra.right() - 20.0;
         for (tecla, nome) in teclas.iter().rev() {
@@ -947,8 +1001,8 @@ impl Registro {
         if let Some(pd) = self.teclado_do_leitor(&ctx, &deck, daily, true) {
             pedidos.push(pd);
         }
-        let mut pedido = None;
-        if !ctx.egui_wants_keyboard_input() {
+        let mut pedido = tema_pedido.map(PedidoCheio::Tema);
+        if pedido.is_none() && !ctx.egui_wants_keyboard_input() {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                 pedido = Some(PedidoCheio::Sair);
             } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Q)) {

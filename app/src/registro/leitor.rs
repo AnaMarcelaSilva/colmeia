@@ -430,7 +430,7 @@ impl Registro {
         let e = escala;
         let mut pedidos = Vec::new();
         let area = ui.max_rect();
-        ui.painter().rect(area, CornerRadius::same(16), p.superficie.gamma_multiply(0.7), Stroke::new(1.0, p.borda.gamma_multiply(0.6)), StrokeKind::Inside);
+        ui.painter().rect(area, CornerRadius::same(16), tema::fundo_de_cartao(p.superficie.gamma_multiply(0.7), p.superficie), Stroke::new(1.0, p.borda.gamma_multiply(0.6)), StrokeKind::Inside);
         let interno = area.shrink2(vec2(20.0 * e, 16.0 * e));
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(interno).layout(egui::Layout::top_down(egui::Align::Min)));
         let ui = &mut ui;
@@ -865,8 +865,8 @@ fn cartao(ui: &mut egui::Ui, pos: egui::Pos2, largura: f32, c: &api::Cartao, e: 
     let r = Rect::from_min_size(pos, vec2(largura, altura));
     let (fundo, borda) = match (falta, em_foco) {
         (_, true) => (tema::fundo_tingido(p, p.destaque, tema::claro()), p.destaque.gamma_multiply(0.8)),
-        (true, false) => (p.erro.gamma_multiply(0.08), p.erro.gamma_multiply(0.3)),
-        (false, false) => (Color32::from_white_alpha(6), p.borda),
+        (true, false) => (tema::fundo_de_cartao(p.erro.gamma_multiply(0.08), tema::fundo_tingido(p, p.erro, tema::claro())), p.erro.gamma_multiply(0.3)),
+        (false, false) => (tema::fundo_de_cartao(Color32::from_white_alpha(6), p.superficie_alta), p.borda),
     };
     ui.painter().rect(r, CornerRadius::same(tema::RAIO_CARTAO), fundo, Stroke::new(if em_foco { 1.5 } else { 1.0 }, borda), StrokeKind::Inside);
     // As imagens ligadas: o ícone e quantas, no canto de cima.

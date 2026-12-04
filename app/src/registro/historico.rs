@@ -270,7 +270,7 @@ impl Registro {
         let Some(id) = self.selecionada else { return };
         let tarefa = tarefas.iter().find(|t| t.id == id);
         let area = ui.max_rect();
-        ui.painter().rect(area, CornerRadius::same(16), p.superficie.gamma_multiply(0.7), Stroke::new(1.0, p.borda.gamma_multiply(0.6)), StrokeKind::Inside);
+        ui.painter().rect(area, CornerRadius::same(16), tema::fundo_de_cartao(p.superficie.gamma_multiply(0.7), p.superficie), Stroke::new(1.0, p.borda.gamma_multiply(0.6)), StrokeKind::Inside);
         let mut ui = ui.new_child(UiBuilder::new().max_rect(area.shrink2(vec2(18.0, 16.0))).layout(egui::Layout::top_down(egui::Align::Min)));
         let ui = &mut ui;
         let titulo = self

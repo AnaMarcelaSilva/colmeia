@@ -182,10 +182,7 @@ impl Colmeia {
             self.adicionar_agente(id, false);
         }
         if voltar || ui.input(|i| i.key_pressed(Key::Escape) && i.modifiers.ctrl) {
-            self.tela = match self.voltar_para_lousa.take() {
-                Some(ws) => Tela::Lousa(ws),
-                None => Tela::Quadro,
-            };
+            self.voltar_de_tarefa();
             return;
         }
         match self.aba {
@@ -230,15 +227,13 @@ impl Colmeia {
         let p = cores();
         let pode = self.pode_mudar();
         let (mut voltar, mut novo_agente, mut abrir_editor) = (false, false, false);
-        let volta_para_lousa = self.voltar_para_lousa.is_some();
+        let volta_para = self.voltar_para.map_or("Quadro", |v| v.tela.nome());
         let demo = self.demo;
         let editor = self.editor;
         ui.horizontal(|ui| {
-            voltar = if volta_para_lousa {
-                tema::botao_secundario(ui, "‹ Lousa").on_hover_text("Voltar à lousa (Ctrl+Esc)").clicked()
-            } else {
-                tema::botao_secundario(ui, "‹ Quadro").on_hover_text("Voltar ao quadro (Ctrl+Esc)").clicked()
-            };
+            voltar = tema::botao_secundario(ui, &format!("‹ {volta_para}"))
+                .on_hover_text(format!("Voltar para {volta_para} (Ctrl+Esc)"))
+                .clicked();
             ui.add_space(8.0);
             // O título é o que se corta: os botões da direita, o número, a
             // branch e a etiqueta de estado nunca. O título inteiro fica na dica.

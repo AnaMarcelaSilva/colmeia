@@ -120,6 +120,8 @@ pub struct Vista<'a> {
 /// O que foi pedido na barra.
 pub enum Acao {
     Escopo(Escopo),
+    /// A logo: a Visão geral de todos os projetos.
+    VisaoDeTodos,
     AbrirTarefa {
         tarefa: i64,
         agente: Option<i64>,
@@ -478,16 +480,21 @@ impl Lateral {
         let cima = Rect::from_min_max(rect.min + vec2(0.0, 16.0), pos2(rect.right(), pe.top()));
         let mut ui = ui.new_child(UiBuilder::new().id_salt("trilho-cima").max_rect(cima).layout(Layout::top_down(Align::Center)));
         ui.spacing_mut().item_spacing = vec2(0.0, 10.0);
-        // A logo leva para todos os projetos, como o botão do quadro geral.
+        // A logo é o começo: a Visão geral de todos os projetos (o botão de
+        // baixo leva ao quadro geral).
         let (logo, resposta) = ui.allocate_exact_size(vec2(TRILHO, 28.0), Sense::click());
         tema::logo(ui.painter(), logo.center(), 12.0);
-        if resposta.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Todos os projetos").clicked() {
+        let resposta = resposta.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Visão geral de todos os projetos");
+        resposta.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "logo"));
+        if resposta.clicked() {
             self.ir_para_todos(saida);
+            saida.acoes.pop();
+            saida.acoes.push(Acao::VisaoDeTodos);
         }
         ui.add_space(4.0);
 
         let todos = v.escopo == Escopo::Perfil && v.lugar == Lugar::Quadro;
-        if botao_do_trilho(&mut ui, Icone::Grade, todos, 0).on_hover_text("Todos os projetos").clicked() {
+        if botao_do_trilho(&mut ui, Icone::Grade, todos, 0).on_hover_text("Quadro de todos os projetos").clicked() {
             self.ir_para_todos(saida);
         }
 
@@ -1307,6 +1314,24 @@ fn menu_do_perfil(ui: &mut Ui, v: &Vista, saida: &mut Saida) {
             }
         }
     });
+
+    // O fundo: a força do favo e os cartões sólidos (o favo fica só atrás,
+    // sem passar por baixo das letras). É da tela, não do perfil.
+    let forca = tema::forca_do_favo();
+    let solidos = tema::cartoes_solidos();
+    tema::submenu(ui, &format!("Fundo: {}", forca.nome()), |ui| {
+        ui.set_min_width(200.0);
+        for opcao in tema::ForcaFavo::TODAS {
+            if tema::opcao_menu(ui, opcao.nome(), opcao == forca) {
+                tema::definir_fundo(opcao, solidos);
+                ui.close();
+            }
+        }
+    });
+    if tema::opcao_menu(ui, "Cartões sólidos sobre o favo", solidos) {
+        tema::definir_fundo(forca, !solidos);
+        ui.close();
+    }
 
     titulo_do_menu(ui, "Agentes");
     let tempo = v.perfil.is_some_and(|p| p.tempo_agentes);

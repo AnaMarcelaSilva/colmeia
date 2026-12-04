@@ -205,6 +205,22 @@ fn daily_leitor_tela_cheia() {
     foto(&mut h, "daily-leitor-tela-cheia");
 }
 
+/// A Aparência do rodapé aberta: o tema, a força do favo e os cartões
+/// sólidos, sem sair da tela cheia.
+#[test]
+fn daily_leitor_aparencia() {
+    let mut r = registro::Registro::de_teste(1, api::Recorte::Perfil, Some(deck_daily()), None);
+    let mut favo = tema::Favo::default();
+    let mut h = harness(1600.0, 900.0, move |ui| {
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
+        favo.desenhar(ui.painter(), ui.max_rect());
+        r.mostrar_cheio(ui, registro::Aba::Daily, 1, api::Recorte::Perfil);
+    });
+    h.get_by_label("aparencia do leitor").click();
+    h.run();
+    foto(&mut h, "daily-leitor-aparencia");
+}
+
 /// Uma seção com imagem ligada: a galeria mostra a imagem dela, o cartão
 /// acende com o ícone e a contagem, e embaixo da galeria fica a seção da
 /// imagem para ligar ou desligar.

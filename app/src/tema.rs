@@ -6,7 +6,7 @@
 //! e uma única cor de destaque.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use eframe::egui::{
     self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Mesh, Pos2, Rect, Response, RichText, Sense, Shape, Stroke, TextStyle, Theme,
@@ -242,6 +242,16 @@ pub fn cores() -> &'static Paleta {
         2 => &LEITURA,
         3 => &FOSCO,
         _ => &ESCURO,
+    }
+}
+
+/// O tema que está na tela agora.
+pub fn escolha_atual() -> Escolha {
+    match ATUAL.load(Ordering::Relaxed) {
+        1 => Escolha::Claro,
+        2 => Escolha::Leitura,
+        3 => Escolha::Fosco,
+        _ => Escolha::Escuro,
     }
 }
 
@@ -2200,6 +2210,119 @@ impl Grade {
     }
 }
 
+/// O fundo que a pessoa escolheu em Aparência: a força do favo e os
+/// cartões sólidos. Fica na pasta de dados (arquivo `fundo`), como a
+/// largura da lateral; vale para todos os temas.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ForcaFavo {
+    Liso,
+    Suave,
+    Medio,
+    Forte,
+}
+
+impl ForcaFavo {
+    pub const TODAS: [ForcaFavo; 4] = [ForcaFavo::Liso, ForcaFavo::Suave, ForcaFavo::Medio, ForcaFavo::Forte];
+
+    pub fn nome(self) -> &'static str {
+        match self {
+            ForcaFavo::Liso => "Liso, sem favo",
+            ForcaFavo::Suave => "Favo suave",
+            ForcaFavo::Medio => "Favo médio",
+            ForcaFavo::Forte => "Favo forte",
+        }
+    }
+
+    /// O nome no seletor do leitor.
+    pub fn curto(self) -> &'static str {
+        match self {
+            ForcaFavo::Liso => "Liso",
+            ForcaFavo::Suave => "Suave",
+            ForcaFavo::Medio => "Médio",
+            ForcaFavo::Forte => "Forte",
+        }
+    }
+
+    fn chave(self) -> &'static str {
+        match self {
+            ForcaFavo::Liso => "liso",
+            ForcaFavo::Suave => "suave",
+            ForcaFavo::Medio => "medio",
+            ForcaFavo::Forte => "forte",
+        }
+    }
+
+    /// Quanto da cor do favo do tema entra (o médio é a cor do tema).
+    fn fator(self) -> f32 {
+        match self {
+            ForcaFavo::Liso => 0.0,
+            ForcaFavo::Suave => 0.5,
+            ForcaFavo::Medio => 1.0,
+            ForcaFavo::Forte => 1.7,
+        }
+    }
+}
+
+static FORCA_FAVO: AtomicU8 = AtomicU8::new(2);
+static CARTOES_SOLIDOS: AtomicBool = AtomicBool::new(false);
+
+pub fn forca_do_favo() -> ForcaFavo {
+    ForcaFavo::TODAS[(FORCA_FAVO.load(Ordering::Relaxed) as usize).min(3)]
+}
+
+/// Cartões sólidos: o favo fica só no fundo, nunca por trás das letras.
+pub fn cartoes_solidos() -> bool {
+    CARTOES_SOLIDOS.load(Ordering::Relaxed)
+}
+
+/// Troca o fundo e grava a escolha.
+pub fn definir_fundo(forca: ForcaFavo, solidos: bool) {
+    FORCA_FAVO.store(ForcaFavo::TODAS.iter().position(|f| *f == forca).unwrap_or(2) as u8, Ordering::Relaxed);
+    CARTOES_SOLIDOS.store(solidos, Ordering::Relaxed);
+    if cfg!(test) {
+        return;
+    }
+    if let Some(pasta) = crate::lateral::pasta_de_dados() {
+        let _ = std::fs::create_dir_all(&pasta);
+        let _ = std::fs::write(pasta.join("fundo"), format!("favo {}\ncartoes {}\n", forca.chave(), if solidos { "solidos" } else { "translucidos" }));
+    }
+}
+
+/// Lê a escolha gravada (uma vez, ao abrir).
+pub fn carregar_fundo() {
+    if cfg!(test) {
+        return;
+    }
+    let Some(texto) = crate::lateral::pasta_de_dados().and_then(|p| std::fs::read_to_string(p.join("fundo")).ok()) else {
+        return;
+    };
+    let mut forca = ForcaFavo::Medio;
+    let mut solidos = false;
+    for linha in texto.lines() {
+        match linha.split_once(' ') {
+            Some(("favo", v)) => forca = ForcaFavo::TODAS.into_iter().find(|f| f.chave() == v.trim()).unwrap_or(ForcaFavo::Medio),
+            Some(("cartoes", v)) => solidos = v.trim() == "solidos",
+            _ => {}
+        }
+    }
+    FORCA_FAVO.store(ForcaFavo::TODAS.iter().position(|f| *f == forca).unwrap_or(2) as u8, Ordering::Relaxed);
+    CARTOES_SOLIDOS.store(solidos, Ordering::Relaxed);
+}
+
+/// O fundo de um cartão que fica sobre o favo: translúcido (o favo aparece
+/// de leve) ou, com cartões sólidos, a cor cheia dada.
+pub fn fundo_de_cartao(translucido: Color32, solido: Color32) -> Color32 {
+    if cartoes_solidos() { solido } else { translucido }
+}
+
+/// A cor do favo do tema na força escolhida.
+fn cor_do_favo() -> Color32 {
+    let base = cores().favo;
+    let f = forca_do_favo().fator();
+    let canal = |c: u8| (c as f32 * f).round().min(255.0) as u8;
+    Color32::from_rgba_premultiplied(canal(base.r()), canal(base.g()), canal(base.b()), canal(base.a()))
+}
+
 /// Fundo em favo de mel, calculado uma vez por tamanho e tema e reaproveitado
 /// em todo quadro: desenhar a malha pronta não custa quase nada.
 #[derive(Default)]
@@ -2210,7 +2333,10 @@ pub struct Favo {
 
 impl Favo {
     pub fn desenhar(&mut self, pintor: &egui::Painter, area: Rect) {
-        let cor = cores().favo;
+        let cor = cor_do_favo();
+        if cor.a() == 0 {
+            return;
+        }
         if self.feito_para != Some((area, cor)) {
             self.malha = Some(Arc::new(malha_favo(area, cor)));
             self.feito_para = Some((area, cor));

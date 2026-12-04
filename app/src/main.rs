@@ -128,6 +128,75 @@ enum Tela {
     Banco,
 }
 
+/// De onde a tarefa foi aberta: o "‹" do cabeçalho volta para lá, no
+/// mesmo escopo (a Visão geral de todos os projetos continua de todos).
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Volta {
+    tela: Destino,
+    escopo: Escopo,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Destino {
+    Visao,
+    Quadro,
+    Conversas,
+    Registro(registro::Aba),
+    Lousa(i64),
+    Conhecimento(i64),
+    Rotinas(i64),
+    Arquivos(i64),
+    Banco,
+}
+
+impl Destino {
+    fn da_tela(tela: &Tela) -> Option<Destino> {
+        Some(match *tela {
+            Tela::Visao => Destino::Visao,
+            Tela::Quadro => Destino::Quadro,
+            Tela::Conversas => Destino::Conversas,
+            Tela::Registro(aba) => Destino::Registro(aba),
+            Tela::Lousa(ws) => Destino::Lousa(ws),
+            Tela::Conhecimento(ws) => Destino::Conhecimento(ws),
+            Tela::Rotinas(ws) => Destino::Rotinas(ws),
+            Tela::Arquivos(ws) => Destino::Arquivos(ws),
+            Tela::Banco => Destino::Banco,
+            Tela::Entrada(_) | Tela::Tarefa { .. } => return None,
+        })
+    }
+
+    fn tela(self) -> Tela {
+        match self {
+            Destino::Visao => Tela::Visao,
+            Destino::Quadro => Tela::Quadro,
+            Destino::Conversas => Tela::Conversas,
+            Destino::Registro(aba) => Tela::Registro(aba),
+            Destino::Lousa(ws) => Tela::Lousa(ws),
+            Destino::Conhecimento(ws) => Tela::Conhecimento(ws),
+            Destino::Rotinas(ws) => Tela::Rotinas(ws),
+            Destino::Arquivos(ws) => Tela::Arquivos(ws),
+            Destino::Banco => Tela::Banco,
+        }
+    }
+
+    /// O texto do botão de voltar ("‹ Visão geral").
+    fn nome(self) -> &'static str {
+        match self {
+            Destino::Visao => "Visão geral",
+            Destino::Quadro => "Quadro",
+            Destino::Conversas => "Conversas",
+            Destino::Registro(registro::Aba::Historico) => "Histórico",
+            Destino::Registro(registro::Aba::Daily) => "Daily",
+            Destino::Registro(registro::Aba::Sprint) => "Sprint",
+            Destino::Lousa(_) => "Lousa",
+            Destino::Conhecimento(_) => "Conhecimento",
+            Destino::Rotinas(_) => "Rotinas",
+            Destino::Arquivos(_) => "Arquivos",
+            Destino::Banco => "Bancos",
+        }
+    }
+}
+
 /// Como está a ligação com o núcleo.
 #[derive(Clone, Copy, PartialEq)]
 enum Conexao {
@@ -335,7 +404,8 @@ struct Colmeia {
     /// A tarefa que está na tela (ao abrir outra, ela começa no Terminal).
     tarefa_na_tela: Option<i64>,
     novidade_na_lousa: HashSet<i64>,
-    voltar_para_lousa: Option<i64>,
+    /// De onde a tarefa na tela foi aberta.
+    voltar_para: Option<Volta>,
     /// A lousa que acabou de abrir pela barra lateral: ganha o teclado no primeiro quadro.
     lousa_ativa_ao_abrir: Option<api::DonoLousa>,
     /// A lousa apresentada em tela cheia (o palco).
@@ -370,6 +440,7 @@ struct Colmeia {
 impl Colmeia {
     fn new(cc: &eframe::CreationContext, problema: Option<String>, pedido: PedidoDeAbertura) -> Self {
         tema::instalar(&cc.egui_ctx);
+        tema::carregar_fundo();
         // COLMEIA_TEMA=claro | escuro | leitura escolhe o tema antes de entrar num perfil.
         let escolha = tema::Escolha::da_chave(&std::env::var("COLMEIA_TEMA").unwrap_or_default());
         escolha.aplicar(&cc.egui_ctx);
@@ -448,7 +519,7 @@ impl Colmeia {
             lousas: HashMap::new(),
             tarefa_na_tela: None,
             novidade_na_lousa: HashSet::new(),
-            voltar_para_lousa: None,
+            voltar_para: None,
             lousa_ativa_ao_abrir: None,
             palco: None,
             banco: banco::Bancos::novo(0),
@@ -582,7 +653,7 @@ impl Colmeia {
         self.descricoes.clear();
         self.novidade_na_descricao.clear();
         self.novidade_na_lousa.clear();
-        self.voltar_para_lousa = None;
+        self.voltar_para = None;
         self.palco = None;
         // As senhas e os consoles do perfil anterior ficam para trás.
         self.banco = banco::Bancos::novo(perfil.id);
@@ -1140,7 +1211,7 @@ impl Colmeia {
 
     fn mudar_escopo(&mut self, escopo: Escopo) {
         self.escopo = escopo;
-        self.voltar_para_lousa = None;
+        self.voltar_para = None;
         // O registro acompanha o escopo; o painel da tarefa volta ao quadro.
         if !matches!(self.tela, Tela::Registro(_)) {
             self.tela = Tela::Quadro;
@@ -1223,6 +1294,19 @@ impl Colmeia {
         };
     }
 
+    /// O "‹" da tarefa: volta para a tela de onde ela foi aberta, no escopo
+    /// de então; sem origem, para o quadro.
+    fn voltar_de_tarefa(&mut self) {
+        let Some(volta) = self.voltar_para.take() else {
+            self.tela = Tela::Quadro;
+            return;
+        };
+        if volta.escopo != self.escopo {
+            self.mudar_escopo(volta.escopo);
+        }
+        self.tela = volta.tela.tela();
+    }
+
     /// Abre a tarefa, com foco no agente pedido (ou no primeiro).
     fn abrir_tarefa(&mut self, id: i64, agente: Option<i64>) {
         let Some(t) = self.modelo.tarefas.iter().find(|t| t.id == id) else {
@@ -1235,6 +1319,11 @@ impl Colmeia {
             .or_else(|| t.agentes.first().map(|a| a.id))
             .unwrap_or(0);
         let projeto = t.projeto_id;
+        // De uma tarefa para outra, o voltar continua sendo o de antes.
+        let volta = match Destino::da_tela(&self.tela) {
+            Some(tela) => Some(Volta { tela, escopo: self.escopo }),
+            None => self.voltar_para,
+        };
         if !self.escopo.contem(projeto, &self.modelo.projetos) {
             self.escopo = Escopo::Projeto(projeto);
             self.carregar_branches();
@@ -1246,7 +1335,7 @@ impl Colmeia {
         // O teclado vai para o terminal do agente, não para a caixa de mensagem.
         self.foco_pendente = (foco != 0).then_some(foco);
         self.compositor.focar = foco == 0;
-        self.voltar_para_lousa = None;
+        self.voltar_para = volta;
     }
 
     /// Ctrl+Shift+P: primeiro os erros que você não viu, depois quem espera
@@ -2375,6 +2464,11 @@ impl Colmeia {
         for acao in acoes {
             match acao {
                 Acao::Escopo(escopo) => self.mudar_escopo(escopo),
+                Acao::VisaoDeTodos => {
+                    self.mudar_escopo(Escopo::Perfil);
+                    self.tela = Tela::Visao;
+                    self.abelha.resumo_aberto = false;
+                }
                 Acao::AbrirTarefa { tarefa, agente } => self.abrir_tarefa(tarefa, agente),
                 Acao::Lousa(ws) => self.abrir_lousa_do_workspace(ws),
                 Acao::Conhecimento(ws) => {
@@ -2933,7 +3027,7 @@ impl Colmeia {
         // uma vez só, sem pedir foco a cada quadro.
         let dono = api::DonoLousa::workspace(workspace);
         self.lousa_ativa_ao_abrir = Some(dono);
-        self.voltar_para_lousa = None;
+        self.voltar_para = None;
         self.abelha.resumo_aberto = false;
         self.filtro = None;
     }
@@ -2966,7 +3060,9 @@ impl Colmeia {
                 lousa::Acao::AbrirTarefa(tarefa) => {
                     self.abrir_tarefa(tarefa, None);
                     // Aberta pelo cartão da lousa do workspace: o "‹ Lousa" volta para lá.
-                    self.voltar_para_lousa = (dono.workspace_id != 0).then_some(dono.workspace_id);
+                    if dono.workspace_id != 0 {
+                        self.voltar_para = Some(Volta { tela: Destino::Lousa(dono.workspace_id), escopo: self.escopo });
+                    }
                 }
                 lousa::Acao::Avisar(tipo, texto) => self.avisar(tipo, texto, agora),
                 lousa::Acao::AvisarDesfazer(texto, numero) => {
@@ -3539,6 +3635,11 @@ impl eframe::App for Colmeia {
             }
             match pedido {
                 Some(registro::PedidoCheio::Sair) => self.sair_do_leitor(&ctx),
+                Some(registro::PedidoCheio::Tema(opcao)) => {
+                    if opcao != self.tema {
+                        self.mudar_tema(opcao, &ctx);
+                    }
+                }
                 Some(registro::PedidoCheio::Lousa) => {
                     self.sair_do_leitor(&ctx);
                     let perfil = self.perfil.as_ref().map_or(0, |p| p.id);
@@ -3591,7 +3692,9 @@ impl eframe::App for Colmeia {
                     let dono = self.palco.as_ref().map(|(d, _)| *d);
                     self.sair_do_palco(&ctx);
                     self.abrir_tarefa(tarefa, None);
-                    self.voltar_para_lousa = dono.filter(|d| d.workspace_id != 0).map(|d| d.workspace_id);
+                    if let Some(d) = dono.filter(|d| d.workspace_id != 0) {
+                        self.voltar_para = Some(Volta { tela: Destino::Lousa(d.workspace_id), escopo: self.escopo });
+                    }
                 }
                 None => {}
             }
