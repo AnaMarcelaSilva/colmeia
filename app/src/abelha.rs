@@ -220,7 +220,7 @@ pub fn resumo(
                 let interno = rect.shrink2(vec2(6.0, 4.0));
                 crate::tema::ponto(ui.painter(), egui::pos2(interno.left() + 4.0, interno.top() + 9.0), 3.5, estado);
                 let largura = interno.width() - 16.0;
-                let (fonte, fonte_detalhe) = (egui::FontId::proportional(13.5), egui::FontId::proportional(11.5));
+                let (fonte, fonte_detalhe) = (crate::tema::forte(14.0), egui::FontId::proportional(11.5));
                 let altura = ui.fonts_mut(|f| f.row_height(&fonte));
                 let altura_detalhe = ui.fonts_mut(|f| f.row_height(&fonte_detalhe));
                 let x = interno.left() + 16.0;
@@ -264,8 +264,8 @@ pub fn resumo(
                     linha(
                         ui,
                         EstadoVisual::Erro,
-                        (format!("{} parou com erro", a.nome_com_papel()), format!(" em {}", t.projeto)),
-                        (format!("“{}”", t.titulo), hora),
+                        (t.titulo.clone(), String::new()),
+                        ("Parou com erro".into(), format!(" · {}{hora}", t.projeto)),
                         (t.id, Some(a.id)),
                     );
                 }
@@ -274,8 +274,8 @@ pub fn resumo(
                     linha(
                         ui,
                         EstadoVisual::Erro,
-                        ("Erro".into(), format!(" em {}", t.projeto)),
-                        (format!("{}: {}", t.titulo, t.erro.clone().unwrap_or_default()), String::new()),
+                        (t.titulo.clone(), String::new()),
+                        (format!("Erro: {}", t.erro.clone().unwrap_or_default()), format!(" · {}", t.projeto)),
                         (t.id, None),
                     );
                 }
@@ -289,21 +289,26 @@ pub fn resumo(
                         algum = true;
                         let acao = crate::dados::acao_de_espera(&a.motivo);
                         let desde = if a.desde.is_empty() { String::new() } else { format!(" · desde {}", a.desde) };
+                        // A tarefa em destaque; o que ela espera, o projeto e a hora embaixo.
+                        let mut acao = acao.to_string();
+                        if let Some(c) = acao.get(..1) {
+                            acao = c.to_uppercase() + &acao[1..];
+                        }
                         linha(
                             ui,
                             estado,
-                            (format!("{} {acao}", a.nome_com_papel()), format!(" em {}", t.projeto)),
-                            (format!("“{}”", t.titulo), desde),
+                            (t.titulo.clone(), String::new()),
+                            (acao, format!(" · {}{desde}", t.projeto)),
                             (t.id, Some(a.id)),
                         );
                     }
                 }
                 if !algum && t.coluna == Coluna::AguardandoVoce {
                     let detalhe = match &t.motivo {
-                        Some(m) => format!("“{}”: {m}", t.titulo),
-                        None => format!("“{}”", t.titulo),
+                        Some(m) => format!("Aguardando você: {m}"),
+                        None => "Aguardando você".to_string(),
                     };
-                    linha(ui, EstadoVisual::SuaVez, ("Aguardando você".into(), format!(" em {}", t.projeto)), (detalhe, String::new()), (t.id, None));
+                    linha(ui, EstadoVisual::SuaVez, (t.titulo.clone(), String::new()), (detalhe, format!(" · {}", t.projeto)), (t.id, None));
                 }
             }
             for c in conclusoes.iter().rev().filter(|c| agora - c.em < CONCLUSAO_RECENTE && no_escopo(c.projeto_id)).take(5) {
@@ -311,8 +316,8 @@ pub fn resumo(
                     linha(
                         ui,
                         EstadoVisual::Concluiu,
-                        ("Concluída".into(), format!(" em {}", t.projeto)),
-                        (t.titulo.clone(), format!(", há {:.0} s", agora - c.em)),
+                        (t.titulo.clone(), String::new()),
+                        ("Concluída".into(), format!(" · {}, há {:.0} s", t.projeto, agora - c.em)),
                         (t.id, None),
                     );
                 }

@@ -629,3 +629,13 @@ fn apagar_workspace_com_o_nome() {
     h.run();
     foto(&mut h, "apagar-workspace-confere");
 }
+
+/// O resumo da abelha: a tarefa em destaque, sem o nome do agente.
+#[test]
+fn resumo_da_abelha() {
+    let tarefas = tarefas_ficticias();
+    let mut h = harness(420.0, 300.0, move |ui| {
+        crate::abelha::resumo(ui.ctx(), "Colmeia", egui::pos2(20.0, 280.0), &tarefas, |_| true, &[], true, 0.0, None);
+    });
+    foto(&mut h, "resumo-da-abelha");
+}
