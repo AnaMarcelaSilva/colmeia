@@ -58,6 +58,14 @@ pub enum Dialogo {
         nome: String,
         erro: Option<String>,
     },
+    /// Apagar o workspace inteiro: confirma digitando o nome.
+    ApagarWorkspace {
+        id: i64,
+        nome: String,
+        projetos: usize,
+        digitado: String,
+        erro: Option<String>,
+    },
     /// Renomear a tarefa: o título novo vale em todo lugar.
     RenomearTarefa {
         id: i64,
@@ -127,6 +135,14 @@ pub enum Resultado {
         agente: i64,
         tarefa: i64,
         nao_mostrar: bool,
+    },
+    /// "Apagar workspace…" no Editar workspace: passa à confirmação.
+    PedirApagarWorkspace(i64),
+    /// O workspace saiu; `backup` é onde ficou a cópia do banco.
+    WorkspaceApagado {
+        id: i64,
+        nome: String,
+        backup: String,
     },
     /// O histórico de mensagens do agente foi apagado no núcleo.
     HistoricoLimpo(i64),
@@ -368,6 +384,7 @@ impl Dialogo {
                         erro,
                         || api::remover_projeto(*id),
                     ),
+                    Dialogo::ApagarWorkspace { id, nome, projetos, digitado, erro } => apagar_workspace(ui, *id, nome, *projetos, digitado, erro),
                     Dialogo::RenomearTarefa { id, titulo, original, erro } => renomear_tarefa(ui, *id, titulo, original, erro),
                     Dialogo::TransferirTarefa(d) => transferir_tarefa(ui, d),
                     Dialogo::Captura { agente, tarefa, nao_mostrar } => {
@@ -438,6 +455,59 @@ impl EditarWorkspace {
 
 /// O nome e a imagem do workspace. A imagem pode ser qualquer foto ou
 /// desenho: o meio dela vira o quadrado do trilho.
+/// Apagar um workspace: diz o que sai e o que fica, e só libera o botão com
+/// o nome digitado (é o que mais se perde de uma vez na Colmeia).
+fn apagar_workspace(ui: &mut egui::Ui, id: i64, nome: &str, projetos: usize, digitado: &mut String, erro: &mut Option<String>) -> Resultado {
+    let p = cores();
+    let quantos = match projetos {
+        0 => "Nenhum projeto".to_string(),
+        1 => "O projeto".to_string(),
+        n => format!("Os {n} projetos"),
+    };
+    tema::cabecalho(
+        ui,
+        &format!("Apagar o workspace \"{nome}\""),
+        &format!(
+            "{quantos} deste workspace, as tarefas, a lousa, a base de conhecimento e as rotinas saem da Colmeia. As pastas no computador não são tocadas, e o histórico, a daily e a sprint continuam mostrando o que foi feito."
+        ),
+    );
+    ui.add_space(10.0);
+    ui.label(RichText::new("Antes de apagar, uma cópia do banco fica guardada na pasta de dados da Colmeia.").color(p.suave).size(12.5));
+    ui.add_space(14.0);
+    tema::campo(ui, &format!("Para confirmar, digite {nome}"), digitado, "o nome do workspace");
+    mostrar_erro(ui, erro);
+    let confere = digitado.trim() == nome.trim();
+    let (mut cancelar, mut apagar) = (false, false);
+    ui.add_space(20.0);
+    ui.horizontal(|ui| {
+        cancelar = tema::botao_secundario(ui, "Cancelar").clicked();
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let sobre_erro = if tema::claro() { Color32::WHITE } else { p.fundo };
+            let texto = RichText::new("Apagar workspace").color(if confere { sobre_erro } else { p.suave }).strong();
+            let botao = egui::Button::new(texto)
+                .fill(if confere { p.erro } else { p.realce })
+                .stroke(egui::Stroke::NONE)
+                .corner_radius(egui::CornerRadius::same(tema::RAIO_CONTROLE))
+                .min_size(egui::vec2(0.0, 32.0));
+            apagar = ui.add_enabled(confere, botao).clicked();
+        });
+    });
+    // Enter não apaga: só o clique, com o nome conferido.
+    if cancelar {
+        return Resultado::Fechar;
+    }
+    if !apagar {
+        return Resultado::Continua;
+    }
+    match api::apagar_workspace(id) {
+        Ok(r) => Resultado::WorkspaceApagado { id, nome: nome.to_string(), backup: r.backup },
+        Err(e) => {
+            *erro = Some(e);
+            Resultado::Continua
+        }
+    }
+}
+
 fn editar_workspace(ui: &mut egui::Ui, d: &mut EditarWorkspace) -> Resultado {
     let p = cores();
     if let Some(chegou) = d.preparando.as_ref().and_then(|r| r.try_recv().ok()) {
@@ -487,6 +557,10 @@ fn editar_workspace(ui: &mut egui::Ui, d: &mut EditarWorkspace) -> Resultado {
     ui.add_space(14.0);
     tema::campo(ui, "Nome", &mut d.nome, "Ex.: Estudos");
     mostrar_erro(ui, &d.erro);
+    ui.add_space(6.0);
+    if tema::link_perigo(ui, "Apagar workspace…").clicked() {
+        return Resultado::PedirApagarWorkspace(d.id);
+    }
     let nome = d.nome.trim().to_string();
     let mudou = nome != d.original || d.nova.is_some() || (d.tirar && d.atual.is_some());
     match rodape(ui, "Salvar", !nome.is_empty() && mudou && d.preparando.is_none()) {

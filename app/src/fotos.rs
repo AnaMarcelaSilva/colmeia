@@ -605,3 +605,27 @@ fn visao_geral() {
     });
     foto(&mut h, "visao-geral");
 }
+
+/// Apagar workspace: o que sai e o que fica, e o botão vermelho só com o
+/// nome digitado.
+#[test]
+fn apagar_workspace_confirmacao() {
+    let mut dialogo = crate::dialogos::Dialogo::ApagarWorkspace { id: 3, nome: "Clientes".into(), projetos: 5, digitado: String::new(), erro: None };
+    let mut h = harness(760.0, 460.0, move |ui| {
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
+        let _ = dialogo.mostrar(ui.ctx(), 1);
+    });
+    h.run();
+    foto(&mut h, "apagar-workspace");
+}
+
+#[test]
+fn apagar_workspace_com_o_nome() {
+    let mut dialogo = crate::dialogos::Dialogo::ApagarWorkspace { id: 3, nome: "Clientes".into(), projetos: 5, digitado: "Clientes".into(), erro: None };
+    let mut h = harness(760.0, 460.0, move |ui| {
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
+        let _ = dialogo.mostrar(ui.ctx(), 1);
+    });
+    h.run();
+    foto(&mut h, "apagar-workspace-confere");
+}

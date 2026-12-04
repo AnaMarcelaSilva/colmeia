@@ -477,6 +477,12 @@ func (s *Servidor) mensagemDoEvento(e dados.Evento) map[string]any {
 		}
 		return map[string]any{"tipo": e.Tipo, "comando_id": d.Comando, "projeto_id": e.Escopo.Projeto, "projeto_nome": d.ProjetoNome,
 			"nome": d.Nome, "quem": quem, "tarefa_id": e.Escopo.Tarefa}
+	case "workspace.removido":
+		var d struct {
+			Workspace int64 `json:"workspace"`
+		}
+		ler(&d)
+		return map[string]any{"tipo": e.Tipo, "workspace_id": d.Workspace}
 	case "workspace.mudou":
 		var ws dados.Workspace
 		ler(&ws)

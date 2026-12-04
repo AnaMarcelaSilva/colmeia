@@ -710,6 +710,58 @@ func (b *Banco) RemoverProjeto(ctx context.Context, id int64) error {
 	})
 }
 
+// RemoverWorkspace tira o workspace da Colmeia com os projetos, as tarefas,
+// a lousa, a base de conhecimento e as rotinas dele. As pastas não são
+// tocadas e o histórico (os eventos) fica: a daily e a sprint continuam
+// mostrando o que foi feito. Cada projeto sai com o seu "projeto.removido",
+// como se tivesse sido tirado à mão, e o workspace por último.
+func (b *Banco) RemoverWorkspace(ctx context.Context, id int64) error {
+	return b.emTransacao(ctx, func(tx *transacao) error {
+		var perfil int64
+		var nome string
+		err := tx.QueryRowContext(ctx, `SELECT perfil_id, nome FROM workspaces WHERE id = ?`, id).Scan(&perfil, &nome)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNaoEncontrado
+		}
+		if err != nil {
+			return err
+		}
+		linhas, err := tx.QueryContext(ctx, `SELECT id, nome FROM projetos WHERE workspace_id = ? ORDER BY id`, id)
+		if err != nil {
+			return err
+		}
+		type projeto struct {
+			id   int64
+			nome string
+		}
+		var projetos []projeto
+		for linhas.Next() {
+			var p projeto
+			if err := linhas.Scan(&p.id, &p.nome); err != nil {
+				linhas.Close()
+				return err
+			}
+			projetos = append(projetos, p)
+		}
+		linhas.Close()
+		if err := linhas.Err(); err != nil {
+			return err
+		}
+		for _, p := range projetos {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM projetos WHERE id = ?`, p.id); err != nil {
+				return err
+			}
+			if err := registrar(ctx, tx, "projeto.removido", Escopo{Perfil: perfil, Projeto: p.id}, map[string]any{"projeto": p.id, "projeto_nome": p.nome}); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM workspaces WHERE id = ?`, id); err != nil {
+			return err
+		}
+		return registrar(ctx, tx, "workspace.removido", Escopo{Perfil: perfil}, map[string]any{"workspace": id, "nome": nome, "projetos": len(projetos)})
+	})
+}
+
 // Tarefas
 
 func (b *Banco) ListarTarefas(ctx context.Context, projeto int64) ([]Tarefa, error) {

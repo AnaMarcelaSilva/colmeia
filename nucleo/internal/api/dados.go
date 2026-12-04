@@ -4,9 +4,11 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/dados"
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/ferramentas"
@@ -31,6 +33,7 @@ func (s *Servidor) rotasDados(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/perfis/{id}/workspaces", s.criarWorkspace)
 	mux.HandleFunc("GET /v1/perfis/{id}/projetos", s.listarProjetos)
 	mux.HandleFunc("PATCH /v1/workspaces/{id}", s.atualizarWorkspace)
+	mux.HandleFunc("DELETE /v1/workspaces/{id}", s.removerWorkspace)
 	mux.HandleFunc("POST /v1/workspaces/{id}/projetos", s.criarProjeto)
 	mux.HandleFunc("DELETE /v1/projetos/{id}", s.removerProjeto)
 	mux.HandleFunc("GET /v1/projetos/{id}/branches", s.listarBranches)
@@ -477,6 +480,94 @@ func (s *Servidor) removerProjeto(w http.ResponseWriter, r *http.Request) {
 	// As notas do projeto (e as do workspace, se ele saiu junto) levam os arquivos.
 	s.limparArquivosConhecimento(r.Context())
 	responderJSON(w, map[string]any{"ok": true})
+}
+
+// removerWorkspace apaga o workspace inteiro. Não apaga com agente rodando
+// (a pessoa para antes), guarda uma cópia do banco na pasta de dados antes
+// de mexer e nunca toca nas pastas dos projetos; as cópias isoladas das
+// tarefas saem como na remoção de um projeto.
+func (s *Servidor) removerWorkspace(w http.ResponseWriter, r *http.Request) {
+	id, err := idDaRota(r)
+	if err != nil {
+		responderErro(w, err)
+		return
+	}
+	ctx := r.Context()
+	ws, err := s.Banco.Workspace(ctx, id)
+	if err != nil {
+		responderErro(w, err)
+		return
+	}
+	todos, err := s.Banco.ListarProjetos(ctx, ws.PerfilID)
+	if err != nil {
+		responderErro(w, err)
+		return
+	}
+	type trabalho struct {
+		projeto dados.Projeto
+		tarefas []dados.Tarefa
+	}
+	var lista []trabalho
+	rodando := 0
+	for _, p := range todos {
+		if p.WorkspaceID != id {
+			continue
+		}
+		tarefas, err := s.Banco.ListarTarefas(ctx, p.ID)
+		if err != nil {
+			responderErro(w, err)
+			return
+		}
+		for _, t := range tarefas {
+			agentes, err := s.Banco.ListarAgentes(ctx, t.ID)
+			if err != nil {
+				responderErro(w, err)
+				return
+			}
+			for _, a := range agentes {
+				if s.Agentes.Vivo(a.ID) {
+					rodando++
+				}
+			}
+		}
+		lista = append(lista, trabalho{p, tarefas})
+	}
+	if rodando > 0 {
+		motivo := "Há 1 agente rodando neste workspace. Pare o agente antes de apagar."
+		if rodando > 1 {
+			motivo = fmt.Sprintf("Há %d agentes rodando neste workspace. Pare os agentes antes de apagar.", rodando)
+		}
+		responderErro(w, dados.ErrInvalido{Motivo: motivo})
+		return
+	}
+	backup := filepath.Join(s.DirDados, "colmeia.db.antes-apagar-workspace-"+time.Now().Format("20060102-150405"))
+	if err := s.Banco.CopiarPara(ctx, backup); err != nil {
+		responderErro(w, fmt.Errorf("não consegui guardar a cópia do banco antes de apagar: %w", err))
+		return
+	}
+	for _, tr := range lista {
+		if comandos, err := s.Banco.ListarComandos(ctx, tr.projeto.ID); err == nil {
+			for _, c := range comandos {
+				s.Execucoes.Fechar(c.ID)
+			}
+		}
+		for _, t := range tr.tarefas {
+			if err := s.fecharAgentesDaTarefa(ctx, t.ID); err != nil {
+				responderErro(w, err)
+				return
+			}
+			if err := s.removerCopia(ctx, t, tr.projeto); err != nil {
+				responderErro(w, err)
+				return
+			}
+		}
+	}
+	if err := s.Banco.RemoverWorkspace(ctx, id); err != nil {
+		responderErro(w, err)
+		return
+	}
+	s.limparArquivosConhecimento(ctx)
+	responderJSON(w, map[string]any{"ok": true, "backup": backup, "projetos": len(lista)})
 }
 
 func (s *Servidor) listarBranches(w http.ResponseWriter, r *http.Request) {

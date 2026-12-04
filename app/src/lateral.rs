@@ -137,6 +137,8 @@ pub enum Acao {
     Conversas(Option<i64>),
     /// O nome e a imagem do workspace.
     EditarWorkspace(i64),
+    /// "Apagar workspace…" no menu do quadrado.
+    ApagarWorkspace(i64),
     Bancos,
     /// Novo projeto já no workspace dado; `None` começa num workspace novo.
     NovoProjeto(Option<i64>),
@@ -540,6 +542,11 @@ impl Lateral {
                             }
                             if tema::opcao_menu_com(ui, "Rotinas", None, true) {
                                 saida.acoes.push(Acao::Rotinas(g.id));
+                                ui.close();
+                            }
+                            ui.separator();
+                            if tema::opcao_menu_com(ui, "Apagar workspace…", None, v.pode) {
+                                saida.acoes.push(Acao::ApagarWorkspace(g.id));
                                 ui.close();
                             }
                         });

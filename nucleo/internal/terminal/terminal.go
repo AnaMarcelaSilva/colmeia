@@ -586,6 +586,14 @@ func (g *Gerente) Fechar(id int64) {
 	}
 }
 
+// Vivo diz se o agente tem o terminal aberto com o programa rodando.
+func (g *Gerente) Vivo(id int64) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	s := g.sessoes[id]
+	return s != nil && !s.Encerrada()
+}
+
 func (g *Gerente) Quantidade() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()

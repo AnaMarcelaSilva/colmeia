@@ -315,3 +315,48 @@ func TestRecolherWorkspace(t *testing.T) {
 		t.Errorf("workspace inexistente: status %d, esperado 404", status)
 	}
 }
+
+func TestApagarWorkspace(t *testing.T) {
+	srv := servidorComDados(t)
+	pedir(t, "POST", srv.URL+"/v1/perfis", map[string]string{"nome": "Profissional"})
+	pedir(t, "POST", srv.URL+"/v1/perfis/1/workspaces", map[string]string{"nome": "Clientes"})
+	pedir(t, "POST", srv.URL+"/v1/perfis/1/workspaces", map[string]string{"nome": "Estudos"})
+	pasta := t.TempDir()
+	os.WriteFile(filepath.Join(pasta, "leia.txt"), []byte("fica"), 0o600)
+	pedir(t, "POST", srv.URL+"/v1/workspaces/1/projetos", map[string]string{"nome": "loja", "caminho": pasta})
+	pedir(t, "POST", srv.URL+"/v1/workspaces/2/projetos", map[string]string{"nome": "anotacoes", "caminho": t.TempDir()})
+	pedir(t, "POST", srv.URL+"/v1/projetos/1/tarefas", map[string]any{"titulo": "Tela de pedidos"})
+
+	// Com agente rodando, não apaga.
+	t.Setenv("SHELL", "/bin/sh")
+	pedir(t, "POST", srv.URL+"/v1/tarefas/1/agentes", map[string]string{"ferramenta": "shell", "papel": "dev"})
+	status, resposta := pedir(t, "DELETE", srv.URL+"/v1/workspaces/1", nil)
+	if status != http.StatusBadRequest || !strings.Contains(resposta["erro"].(string), "agente rodando") {
+		t.Fatalf("apagar com agente rodando: status %d, %v", status, resposta)
+	}
+	if _, lista := pedirLista(t, srv.URL+"/v1/perfis/1/projetos"); len(lista) != 2 {
+		t.Fatalf("a recusa mexeu nos projetos: %v", lista)
+	}
+
+	pedir(t, "DELETE", srv.URL+"/v1/agentes/1", nil)
+	status, resposta = pedir(t, "DELETE", srv.URL+"/v1/workspaces/1", nil)
+	if status != http.StatusOK {
+		t.Fatalf("apagar: status %d, %v", status, resposta)
+	}
+	if _, err := os.Stat(resposta["backup"].(string)); err != nil {
+		t.Errorf("sem a cópia do banco: %v", err)
+	}
+	if _, lista := pedirLista(t, srv.URL+"/v1/perfis/1/projetos"); len(lista) != 1 || lista[0]["nome"] != "anotacoes" {
+		t.Errorf("projetos depois de apagar: %v", lista)
+	}
+	if _, lista := pedirLista(t, srv.URL+"/v1/perfis/1/workspaces"); len(lista) != 1 || lista[0]["nome"] != "Estudos" {
+		t.Errorf("workspaces depois de apagar: %v", lista)
+	}
+	// A pasta do projeto nunca é tocada.
+	if b, err := os.ReadFile(filepath.Join(pasta, "leia.txt")); err != nil || string(b) != "fica" {
+		t.Errorf("a pasta do projeto foi mexida: %v", err)
+	}
+	if status, _ := pedir(t, "DELETE", srv.URL+"/v1/workspaces/1", nil); status != http.StatusNotFound {
+		t.Errorf("apagar de novo: status %d, esperado 404", status)
+	}
+}

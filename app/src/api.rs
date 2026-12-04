@@ -2291,6 +2291,20 @@ pub fn remover_projeto(projeto: i64) -> Result<(), String> {
     chamar::<Ok>("DELETE", &format!("/v1/projetos/{projeto}"), None).map(|_| ())
 }
 
+/// O que voltou de apagar um workspace: onde ficou a cópia do banco.
+#[derive(serde::Deserialize)]
+pub struct WorkspaceApagado {
+    #[serde(default)]
+    pub backup: String,
+}
+
+/// Apaga o workspace inteiro (os projetos, as tarefas, a lousa, a base e as
+/// rotinas). O núcleo recusa com agente rodando e guarda uma cópia do banco
+/// antes; as pastas não são tocadas.
+pub fn apagar_workspace(workspace: i64) -> Result<WorkspaceApagado, String> {
+    chamar("DELETE", &format!("/v1/workspaces/{workspace}"), None)
+}
+
 pub fn branches(projeto: i64) -> Result<Vec<String>, String> {
     chamar("GET", &format!("/v1/projetos/{projeto}/branches"), None)
 }

@@ -684,6 +684,9 @@ pub enum Evento {
     /// O nome, a imagem ou a aprovação automática do workspace mudou.
     #[serde(rename = "workspace.mudou")]
     WorkspaceMudou { seq: u64, workspace: api::Workspace },
+    /// O workspace foi apagado (os projetos dele já saíram, um por um).
+    #[serde(rename = "workspace.removido")]
+    WorkspaceRemovido { seq: u64, workspace_id: i64 },
     /// Uma nota da base de conhecimento mudou (sem o texto): a tela aberta
     /// busca a lista; `sugestoes` é o selo do workspace, já contado.
     #[serde(rename = "conhecimento.mudou")]
@@ -775,6 +778,7 @@ impl Evento {
             | Evento::TelaAbrir { seq, .. }
             | Evento::WorkspaceRecolhido { seq, .. }
             | Evento::WorkspaceMudou { seq, .. }
+            | Evento::WorkspaceRemovido { seq, .. }
             | Evento::ConhecimentoMudou { seq, .. }
             | Evento::RotinaMudou { seq, .. }
             | Evento::ComandoIniciou { seq, .. }
@@ -794,7 +798,7 @@ impl Evento {
             Evento::AnexoAdicionado { na_lousa: true, .. } => false,
             // O pedido em si não entra; a consulta (aprovada ou não) entra pelo banco.consulta.
             Evento::BancoAprovacao { .. } | Evento::WorkspaceRecolhido { .. } => false,
-            Evento::WorkspaceMudou { .. } | Evento::ConhecimentoMudou { .. } | Evento::RotinaMudou { .. } => false,
+            Evento::WorkspaceMudou { .. } | Evento::WorkspaceRemovido { .. } | Evento::ConhecimentoMudou { .. } | Evento::RotinaMudou { .. } => false,
             Evento::PerfilMascote { .. } | Evento::PerfilAbelhaFixa { .. } | Evento::TelaAbrir { .. } => false,
             Evento::PerfilDitado { .. } | Evento::PerfilVoz { .. } | Evento::VozModelo { .. } | Evento::Atualizacao { .. } => false,
             Evento::ComandoIniciou { .. } | Evento::ComandoTerminou { .. } | Evento::ComandoRemovido { .. } => false,
@@ -969,6 +973,15 @@ impl Modelo {
                 } else {
                     self.sugestoes.insert(workspace_id, sugestoes);
                 }
+            }
+            Evento::WorkspaceRemovido { workspace_id, .. } => {
+                // Normalmente os projetos já saíram pelos próprios eventos.
+                let ids: Vec<i64> = self.projetos.iter().filter(|p| p.workspace_id == workspace_id).map(|p| p.id).collect();
+                for t in self.tarefas.iter().filter(|t| ids.contains(&t.projeto_id)) {
+                    efeitos.extend(t.agentes.iter().map(|a| Efeito::Soltar(a.id)));
+                }
+                self.tarefas.retain(|t| !ids.contains(&t.projeto_id));
+                self.projetos.retain(|p| p.workspace_id != workspace_id);
             }
             Evento::ProjetoRemovido { projeto_id, .. } => {
                 self.projetos.retain(|p| p.id != projeto_id);

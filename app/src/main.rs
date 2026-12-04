@@ -1294,6 +1294,15 @@ impl Colmeia {
         };
     }
 
+    /// Abre a confirmação de apagar o workspace, com o nome e quantos projetos.
+    fn pedir_apagar_workspace(&mut self, ws: i64) {
+        let projetos: Vec<&Projeto> = self.modelo.projetos.iter().filter(|p| p.workspace_id == ws).collect();
+        let Some(nome) = projetos.first().map(|p| p.workspace.clone()) else {
+            return;
+        };
+        self.dialogo = Some(Dialogo::ApagarWorkspace { id: ws, nome, projetos: projetos.len(), digitado: String::new(), erro: None });
+    }
+
     /// O "‹" da tarefa: volta para a tela de onde ela foi aberta, no escopo
     /// de então; sem origem, para o quadro.
     fn voltar_de_tarefa(&mut self) {
@@ -2507,6 +2516,7 @@ impl Colmeia {
                         self.dialogo = Some(Dialogo::NovoProjeto(dialogos::NovoProjeto::new(perfil.id).no_workspace(workspace)));
                     }
                 }
+                Acao::ApagarWorkspace(ws) => self.pedir_apagar_workspace(ws),
                 Acao::RemoverProjeto { id, nome } => self.dialogo = Some(Dialogo::RemoverProjeto { id, nome, erro: None }),
                 Acao::LerPerfis => self.perfis = api::perfis().unwrap_or_else(|_| self.perfis.clone()),
                 Acao::TrocarPerfil(perfil) => self.entrar(perfil, ctx),
@@ -4038,6 +4048,24 @@ impl eframe::App for Colmeia {
                 Resultado::Continua => {}
                 // O resto chega pelos eventos do núcleo.
                 Resultado::Fechar | Resultado::Mudou => self.dialogo = None,
+                Resultado::PedirApagarWorkspace(ws) => self.pedir_apagar_workspace(ws),
+                Resultado::WorkspaceApagado { id, nome, backup } => {
+                    self.dialogo = None;
+                    // Quem estava nele vai para todos os projetos.
+                    let dentro = match self.escopo {
+                        Escopo::Workspace(w) => w == id,
+                        Escopo::Projeto(p) => self.modelo.projetos.iter().any(|x| x.id == p && x.workspace_id == id),
+                        Escopo::Perfil => false,
+                    } || matches!(self.tela, Tela::Lousa(w) | Tela::Conhecimento(w) | Tela::Rotinas(w) | Tela::Arquivos(w) if w == id);
+                    if dentro {
+                        self.mudar_escopo(Escopo::Perfil);
+                        self.tela = Tela::Visao;
+                    }
+                    self.voltar_para = None;
+                    let agora = ctx.input(|i| i.time);
+                    let onde = if backup.is_empty() { String::new() } else { format!(" A cópia do banco ficou em {backup}.") };
+                    self.avisar(TipoAviso::Neutro, format!("Workspace \"{nome}\" apagado.{onde}"), agora);
+                }
                 // A abelha fixa abre (é ela que ouve o nome) e a opção liga.
                 Resultado::OuvirNome => {
                     let agora = ctx.input(|i| i.time);
