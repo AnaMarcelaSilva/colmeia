@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -125,9 +126,18 @@ func daLinha(b []byte) []Mensagem {
 	return saida
 }
 
+var (
+	colado       = regexp.MustCompile(`</?pasted_content(\s[^>]*)?>`)
+	linhasVazias = regexp.MustCompile(`\n{3,}`)
+)
+
 // falaSua é o que você escreveu, sem o que o programa juntou à mensagem
 // (avisos do sistema, saída de comando, o texto de uma skill).
 func falaSua(t string) string {
+	// Um texto longo colado vem embrulhado em <pasted_content id="…">: o
+	// embrulho sai e o texto fica (sem isso, a mensagem toda sumia por
+	// começar com "<").
+	t = linhasVazias.ReplaceAllString(colado.ReplaceAllString(t, ""), "\n\n")
 	t = strings.TrimSpace(t)
 	if i := strings.Index(t, "<system-reminder>"); i >= 0 {
 		t = strings.TrimSpace(t[:i])

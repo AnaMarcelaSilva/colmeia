@@ -65,3 +65,16 @@ func TestMensagensDaConversaReal(t *testing.T) {
 		t.Logf("%s %s %s %.80q", x.Hora, x.Tipo, x.Nome+" "+x.Argumento, x.Texto)
 	}
 }
+
+func TestTextoColadoAparece(t *testing.T) {
+	casos := map[string]string{
+		"\n\n<pasted_content id=\"a389\">\nlinha 1\nlinha 2\n</pasted_content id=\"a389\">\n":                "linha 1\nlinha 2",
+		"Veja isto:\n\n<pasted_content id=\"b1\">\ntexto grande\n</pasted_content id=\"b1\">\n\nO que acha?": "Veja isto:\n\ntexto grande\n\nO que acha?",
+		"<system-reminder>aviso</system-reminder>":                                                           "",
+	}
+	for entrada, quer := range casos {
+		if veio := falaSua(entrada); veio != quer {
+			t.Errorf("falaSua(%q) = %q, quer %q", entrada, veio, quer)
+		}
+	}
+}
