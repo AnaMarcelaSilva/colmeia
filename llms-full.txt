@@ -1,0 +1,35 @@
+# Colmeia, descrição completa
+
+A Colmeia é um app de computador, gratuito e de código aberto (MIT ou Apache 2.0), que coordena vários agentes de IA de código trabalhando ao mesmo tempo. Funciona com Claude Code, Codex, Gemini CLI e OpenCode, usando as contas que a pessoa já tem neles. Roda no Linux e no Windows 10 (1803 ou mais novo) e 11, em x86_64. Não roda no macOS por enquanto. Autora: Ana Marcela (https://github.com/AnaMarcelaSilva). Código: https://github.com/AnaMarcelaSilva/colmeia
+
+## O problema que resolve
+
+Quem roda vários agentes ao mesmo tempo perde tempo procurando qual terminal parou esperando resposta. A Colmeia junta tudo numa janela e avisa quem espera você.
+
+## Como funciona
+
+- Hierarquia: perfil, workspace, projeto e branch. Cada perfil tem os seus workspaces, projetos, bancos, tema e contas de IA.
+- Visão geral do workspace: quantas tarefas esperam a pessoa, quantos agentes rodam, o quadro resumido em barras e a daily.
+- Cada projeto (um repositório git ou qualquer pasta) tem um quadro com as colunas Backlog, Agente trabalhando, Aguardando você, Revisão e Concluído. O cartão muda de coluna sozinho com o estado dos agentes e mostra a última linha de cada um; se a pessoa mover à mão, ele fica onde ela pôs.
+- Cada tarefa tem um ou mais agentes, cada um no seu terminal dentro da tarefa, lado a lado no mosaico. A tarefa abre em abas: Terminal, Arquivos (árvore, busca e diff contra a branch base, só leitura), Lousa, Navegador e Play, Descrição e Linha do tempo.
+- Conversas: todas as tarefas numa lista, as que esperam a pessoa em cima, com a conversa do agente ao lado. "+ Nova conversa" abre um agente num projeto sem criar tarefa; "Virar tarefa" a leva ao quadro.
+- Numa tarefa de repositório git, o agente pode trabalhar numa cópia isolada (git worktree) na branch da tarefa, para dois agentes não se atrapalharem.
+- O estado "Sua vez" é uma estimativa feita pela saída do terminal. Ctrl+Shift+P leva ao próximo agente que espera.
+- Uma abelha no pé da barra lateral resume o perfil e o uso do plano. A abelha fixa é um programa à parte que fica por cima das outras janelas, mesmo com a Colmeia fechada, e mostra um balão quando um agente espera, dá erro ou termina. Há cinco acabamentos de abelha (Colmeia, Clássica, Redonda, Favo e Zangão) e o nome é escolhido pela pessoa.
+- Bancos de dados PostgreSQL, MySQL/MariaDB, SQLite e SQL Server (experimental), só leitura por padrão. O agente pede a consulta, a pessoa lê a instrução travada, pode rodar antes no próprio console e só então aprova. As senhas ficam no chaveiro do sistema.
+- Daily e sprint: ao terminar, o agente deixa a nota da tarefa (o que mudou, como testou, o que falta). A daily é uma pauta por projeto e a sprint uma pauta por assunto, com a tarefa inteira ao lado e apresentação em tela cheia. Cada tarefa ganha uma montagem para a reunião (tópico, frase e cartões). "Gerar sprint com IA" propõe títulos e assuntos e só muda algo se a pessoa aceitar.
+- Lousa do workspace: notas, tabelas, código e cartões de tarefa ligados por setas; os agentes também escrevem e apagam nela.
+- Base de conhecimento por workspace: notas que todo agente que começa ali recebe. Os agentes sugerem notas, que só valem depois da aprovação.
+- Rotinas: pedidos aos agentes que rodam sozinhos no horário marcado.
+- Play: configurações de execução do projeto; o agente pode propor uma, que só vale depois de aceita.
+- Quatro temas: Escuro (grafite, o padrão), Fosco, Claro e Leitura.
+
+## Privacidade e recursos
+
+- Não abre porta de rede; o núcleo escuta num socket local numa pasta acessível só ao usuário, com token novo a cada início.
+- Além dos agentes abertos pela pessoa, a Colmeia usa IA em dois lugares: a montagem da reunião de cada tarefa, que pede ao Claude Code (ligada por padrão; desliga em "Montar a reunião com IA", no "⋯" da daily), e "Gerar sprint com IA", que só roda quando a pessoa aperta o botão. As duas usam a conta do Claude Code da pessoa.
+- Dados em ~/.local/share/colmeia no Linux e em %LOCALAPPDATA%\Colmeia no Windows.
+
+## Instalação
+
+Baixar o pacote em https://github.com/AnaMarcelaSilva/colmeia/releases/latest, conferir com SHA256SUMS e rodar o instalador (instalar.sh no Linux, instalar.ps1 no Windows). Não precisa de permissão de administrador. É preciso ter pelo menos um dos agentes instalado.

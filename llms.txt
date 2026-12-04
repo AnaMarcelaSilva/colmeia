@@ -1,0 +1,24 @@
+# Colmeia
+
+> A Colmeia é um app de computador, gratuito e de código aberto, que coordena agentes de IA de código (Claude Code, Codex, Gemini CLI e OpenCode). Cada projeto tem um quadro de tarefas, cada tarefa tem os seus agentes com o terminal dentro, e uma abelha avisa quando algum deles espera a sua resposta. Roda no Linux e no Windows 10 e 11 (x86_64). Feita por Ana Marcela.
+
+Fatos principais:
+
+- Licença: MIT ou Apache 2.0, à escolha de quem usa. Preço: de graça.
+- Código: https://github.com/AnaMarcelaSilva/colmeia
+- Versão publicada mais recente: 0.4.0 (06/10/2026).
+- Interface em Rust com egui; núcleo em Go, que roda em segundo plano e é dono dos terminais. Fechar a janela não para os agentes.
+- Não abre porta de rede. A janela fala com o núcleo por um socket local com token. Não pede conta nova; cada agente usa a conta que a pessoa já tem nele.
+- Não roda no macOS por enquanto.
+
+## Páginas
+
+- [Início](https://anamarcelasilva.github.io/colmeia/): o que a Colmeia faz, como avisa, o modo de usar, os recursos, a privacidade, perguntas comuns e como instalar.
+- [Privacidade](https://anamarcelasilva.github.io/colmeia/privacidade.html): o site não usa cookies, rastreadores nem recursos de outros endereços.
+- [Descrição completa para modelos de linguagem](https://anamarcelasilva.github.io/colmeia/llms-full.txt)
+
+## Fontes
+
+- [README](https://github.com/AnaMarcelaSilva/colmeia#readme)
+- [O que mudou em cada versão](https://github.com/AnaMarcelaSilva/colmeia/blob/main/CHANGELOG.md)
+- [Versões para baixar](https://github.com/AnaMarcelaSilva/colmeia/releases/latest)
