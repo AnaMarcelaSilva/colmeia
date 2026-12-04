@@ -50,6 +50,14 @@ pub enum No {
 }
 
 impl No {
+    /// O banco em que o nó está (vazio na pasta e na própria conexão).
+    pub fn banco(&self) -> &str {
+        match self {
+            No::Pasta(_) | No::Conexao(_) => "",
+            No::Banco(_, b) | No::Esquema(_, b, _) | No::Grupo(_, b, ..) | No::Tabela(_, b, ..) => b,
+        }
+    }
+
     pub fn conexao(&self) -> i64 {
         match self {
             No::Pasta(_) => 0,
@@ -72,6 +80,9 @@ pub enum Pedido {
 pub enum Acao {
     Pedir(Pedido),
     Escolher(i64),
+    /// Um banco (ou algo dentro dele) foi clicado: o console passa a usar
+    /// esse banco, sem a pessoa ter de escolher de novo no seletor.
+    UsarBanco(i64, String),
     Previa(i64, String, String, String),
     GerarSelect(i64, String, String, String),
     CopiarNome(String),
@@ -606,6 +617,10 @@ impl Arvore {
         drop(linhas);
         let Some(no) = alvo else { return acoes };
         let (tipo, padrao) = tipo_de(no.conexao());
+        // Clicar dentro de um banco já diz ao console qual banco usar.
+        if tipo != "sqlite" && !no.banco().is_empty() && matches!(clique, Clique::Alternar | Clique::Escolher | Clique::Duplo) {
+            acoes.push(Acao::UsarBanco(no.conexao(), no.banco().to_string()));
+        }
         match clique {
             Clique::Alternar => match &no {
                 No::Pasta(nome) => {

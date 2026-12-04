@@ -600,11 +600,19 @@ impl Bancos {
                     self.console(c);
                 }
                 arvore::Acao::Previa(c, b, e, t) => self.previa(ctx, c, b, e, t),
-                arvore::Acao::GerarSelect(c, _b, e, t) => {
+                arvore::Acao::UsarBanco(c, b) => {
+                    self.escolhida = Some(c);
+                    self.console(c).usar_banco(&b);
+                }
+                arvore::Acao::GerarSelect(c, b, e, t) => {
                     let tipo = self.conexao(c).map(|x| x.tipo.clone()).unwrap_or_default();
                     self.escolhida = Some(c);
                     let sql = sql_gerado(&tipo, &e, &t, 100);
-                    self.console(c).inserir(ctx, &sql);
+                    let con = self.console(c);
+                    if tipo != "sqlite" && !b.is_empty() {
+                        con.usar_banco(&b);
+                    }
+                    con.inserir(ctx, &sql);
                 }
                 arvore::Acao::CopiarNome(n) => ctx.copy_text(n),
                 arvore::Acao::Editar(c) => {
@@ -950,8 +958,11 @@ impl Bancos {
             partes.push(c.arquivo.clone());
         } else {
             partes.push(format!("{}:{}", c.host, c.porta));
-            if !c.banco.is_empty() {
-                partes.push(format!("banco {}", c.banco));
+            // O banco em uso no console (o escolhido na árvore ou no seletor);
+            // sem escolha, o padrão da conexão.
+            let em_uso = self.consoles.get(&c.id).map(|x| x.banco.clone()).filter(|b| !b.is_empty()).unwrap_or_else(|| c.banco.clone());
+            if !em_uso.is_empty() {
+                partes.push(format!("banco {em_uso}"));
             }
         }
         if c.agentes {

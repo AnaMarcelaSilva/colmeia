@@ -160,6 +160,11 @@ impl Console {
     /// Põe o texto abaixo da linha do cursor, depois de uma linha em branco e
     /// terminado em `;`, com o cursor nele (nunca substitui o rascunho). Assim
     /// o Ctrl+Enter logo depois executa só ele.
+    /// Passa a usar o banco clicado na árvore (o seletor mostra o nome).
+    pub fn usar_banco(&mut self, banco: &str) {
+        self.banco = banco.to_string();
+    }
+
     pub fn inserir(&mut self, ctx: &egui::Context, texto: &str) {
         let id = id_editor();
         let cursor = egui::TextEdit::load_state(ctx, id).and_then(|s| s.cursor.char_range()).map_or(self.texto.chars().count(), |r| r.primary.index.0);
@@ -199,7 +204,10 @@ impl Console {
             ui.spacing_mut().item_spacing.x = 8.0;
             if conexao.tipo != "sqlite" {
                 let valor = if self.banco.is_empty() { if conexao.banco.is_empty() { "padrão" } else { conexao.banco.as_str() } } else { self.banco.as_str() };
-                let resposta = tema::chip(ui, "Banco", valor, false);
+                // Sem banco algum (nem escolhido nem padrão), o chip chama a atenção.
+                let sem_banco = self.banco.is_empty() && conexao.banco.is_empty();
+                let resposta = tema::chip(ui, "Banco", if sem_banco { "escolha um" } else { valor }, !self.banco.is_empty() || sem_banco)
+                    .on_hover_text("O banco em que as instruções rodam. Clicar num banco da árvore também escolhe.");
                 egui::Popup::menu(&resposta).show(|ui| {
                     ui.set_min_width(220.0);
                     egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
@@ -667,7 +675,11 @@ impl Console {
                 } else {
                     (p.erro, &[])
                 };
-                let texto = if f.detalhe.is_empty() { f.erro.clone() } else { format!("{}\n{}", f.erro, f.detalhe) };
+                let mut texto = if f.detalhe.is_empty() { f.erro.clone() } else { format!("{}\n{}", f.erro, f.detalhe) };
+                // MySQL sem banco escolhido: diz o que fazer.
+                if f.erro.contains("1046") || f.erro.to_lowercase().contains("no database selected") {
+                    texto.push_str("\nNenhum banco escolhido. Escolha em \"Banco\", acima, ou clique no banco na árvore à esquerda.");
+                }
                 let linha = (f.linha > 0).then(|| format!("Linha {}", f.linha));
                 // Sem frase da Colmeia (só a mensagem do servidor), o texto todo é do driver: mono.
                 let do_driver = !f.somente_leitura && !f.tempo_esgotado && !f.cancelada && f.detalhe.is_empty() && (f.linha > 0 || f.do_servidor);
