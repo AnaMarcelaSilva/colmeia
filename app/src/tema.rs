@@ -124,32 +124,35 @@ pub const ESCURO: Paleta = Paleta {
 /// sobre um cinza quase branco, borda fina e o violeta só no destaque.
 #[rustfmt::skip]
 pub const CLARO: Paleta = Paleta {
-    fundo: rgb(0xf7f7f8),
-    janela: rgb(0xededf0),
-    trilho: rgb(0xe7e7eb),
-    superficie: rgb(0xfcfcfd),
+    // Em camadas, como o escuro: a janela e o trilho num cinza que se vê, o
+    // conteúdo um pouco mais claro e o que fica por cima (cartões, terminal,
+    // menus) em branco, com borda firme (04/12: o claro estava apagado).
+    fundo: rgb(0xf7f7f9),
+    janela: rgb(0xe3e3e9),
+    trilho: rgb(0xe3e3e9),
+    superficie: rgb(0xfdfdfe),
     superficie_alta: rgb(0xffffff),
-    realce: rgb(0xebebef),
-    borda: rgb(0xdedee4),
-    texto: rgb(0x17171a),
-    suave: rgb(0x5c5c68),
+    realce: rgb(0xe7e7ee),
+    borda: rgb(0xd3d3dc),
+    texto: rgb(0x111115),
+    suave: rgb(0x50505c),
     destaque: rgb(0x6a43d4),
-    ok: rgb(0x14703f),
-    alerta: rgb(0x8f5600),
-    erro: rgb(0xc22f45),
-    concluido: rgb(0x1f5fb0),
-    favo: Color32::from_rgba_premultiplied(0, 0, 0, 22),
+    ok: rgb(0x11713f),
+    alerta: rgb(0xa84d08),
+    erro: rgb(0xc0283f),
+    concluido: rgb(0x1d5fb4),
+    favo: Color32::from_rgba_premultiplied(0, 0, 0, 20),
     luz: rgba(0xffffff, 230),
-    gradiente: [rgb(0xe6e0f7), rgb(0xececef), rgb(0xededf0)],
-    brilho: rgba(0x6a43d4, 26),
-    sombra: rgba(0x18181f, 22),
+    gradiente: [rgb(0xdcd3f4), rgb(0xe5e5ea), rgb(0xe3e3e9)],
+    brilho: rgba(0x6a43d4, 30),
+    sombra: rgba(0x18181f, 26),
     marca: MARCA_CLARO,
-    etiquetas: [rgb(0x6a43d4), rgb(0x2e6bd6), rgb(0x0f7c78), rgb(0x8f5600), rgb(0xb8327a)],
-    terminal_fundo: rgb(0xf7f7f8),
-    terminal_texto: rgb(0x17171a),
+    etiquetas: [rgb(0x6a43d4), rgb(0x2e6bd6), rgb(0x0f7c78), rgb(0xa84d08), rgb(0xb8327a)],
+    terminal_fundo: rgb(0xffffff),
+    terminal_texto: rgb(0x16161b),
     ansi: [
-        rgb(0x1b1f27), rgb(0xc4283a), rgb(0x1f8a4c), rgb(0x9a6a00), rgb(0x2463c9), rgb(0x8a3fd1), rgb(0x0f7f91), rgb(0x5c6370),
-        rgb(0x667085), rgb(0xd6364a), rgb(0x23915a), rgb(0xb07d0c), rgb(0x3b7be0), rgb(0x9c57e0), rgb(0x1596a8), rgb(0x1b1f27),
+        rgb(0x1b1f27), rgb(0xbe2236), rgb(0x16793f), rgb(0x855a00), rgb(0x1f58bd), rgb(0x7a33c4), rgb(0x0b6e7e), rgb(0x4d5360),
+        rgb(0x5a6272), rgb(0xc72f43), rgb(0x1a8049), rgb(0x8f6400), rgb(0x2a65cf), rgb(0x8746d1), rgb(0x0d7a8b), rgb(0x1b1f27),
     ],
 };
 
@@ -243,6 +246,40 @@ pub fn cores() -> &'static Paleta {
         3 => &FOSCO,
         _ => &ESCURO,
     }
+}
+
+/// Luminância relativa (WCAG) de uma cor opaca.
+fn luminancia(c: Color32) -> f32 {
+    let canal = |v: u8| {
+        let x = v as f32 / 255.0;
+        if x <= 0.03928 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * canal(c.r()) + 0.7152 * canal(c.g()) + 0.0722 * canal(c.b())
+}
+
+/// Contraste (WCAG, de 1 a 21) entre duas cores opacas.
+pub fn contraste(a: Color32, b: Color32) -> f32 {
+    let (x, y) = (luminancia(a), luminancia(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// A cor, puxada para a cor do texto até ter o contraste pedido sobre o
+/// fundo: um programa que escolhe as próprias cores para um fundo escuro
+/// (o Claude Code no tema dele) continua legível no tema claro, no mesmo tom.
+pub fn legivel(cor: Color32, fundo: Color32, texto: Color32, minimo: f32) -> Color32 {
+    let cor = Color32::from_rgb(cor.r(), cor.g(), cor.b());
+    if contraste(cor, fundo) >= minimo {
+        return cor;
+    }
+    let mut t = 0.15;
+    while t < 1.0 {
+        let c = misturar(cor, texto, t);
+        if contraste(c, fundo) >= minimo {
+            return c;
+        }
+        t += 0.15;
+    }
+    texto
 }
 
 /// O tema que está na tela agora.
@@ -2519,6 +2556,36 @@ fn linha_suave(malha: &mut Mesh, a: Pos2, b: Pos2, espessura: f32, cor: Color32)
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn cor_fraca_no_claro_ganha_contraste_no_mesmo_tom() {
+        let fundo = CLARO.terminal_fundo;
+        // O azul-claro e o cinza-claro que o Claude Code usa no tema escuro.
+        for fraca in [rgb(0xb1b9f9), rgb(0x999999), rgb(0xffc107), rgb(0xf5f5f5)] {
+            let c = legivel(fraca, fundo, CLARO.terminal_texto, 4.5);
+            assert!(contraste(c, fundo) >= 4.5, "{fraca:?} -> {c:?}");
+        }
+        // O azul continua mais azul que vermelho.
+        let azul = legivel(rgb(0xb1b9f9), fundo, CLARO.terminal_texto, 4.5);
+        assert!(azul.b() > azul.r());
+        // Cor que já se lê fica como está.
+        assert_eq!(legivel(CLARO.ansi[4], fundo, CLARO.terminal_texto, 4.5), CLARO.ansi[4]);
+        assert_eq!(legivel(ESCURO.terminal_texto, ESCURO.terminal_fundo, ESCURO.terminal_texto, 4.5), ESCURO.terminal_texto);
+    }
+
+    #[test]
+    fn claro_tem_camadas_e_texto_legivel() {
+        assert!(contraste(CLARO.suave, CLARO.fundo) >= 4.5);
+        assert!(contraste(CLARO.suave, CLARO.superficie_alta) >= 4.5);
+        assert!(contraste(CLARO.borda, CLARO.superficie_alta) >= 1.3);
+        assert!(luminancia(CLARO.janela) < luminancia(CLARO.fundo));
+        assert!(luminancia(CLARO.fundo) < luminancia(CLARO.superficie_alta));
+        assert!(luminancia(CLARO.fundo) < luminancia(CLARO.superficie));
+        assert!(contraste(CLARO.alerta, CLARO.superficie_alta) >= 4.5);
+        for c in CLARO.ansi.iter().filter(|c| **c != CLARO.ansi[7] && **c != CLARO.ansi[8]) {
+            assert!(contraste(*c, CLARO.terminal_fundo) >= 4.5, "{c:?}");
+        }
+    }
 
     const TEMAS: [(&str, &Paleta); 4] = [("escuro", &ESCURO), ("fosco", &FOSCO), ("claro", &CLARO), ("leitura", &LEITURA)];
 

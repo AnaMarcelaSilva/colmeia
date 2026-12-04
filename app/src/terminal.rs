@@ -18,7 +18,7 @@ use alacritty_terminal::vte::ansi::{Color, NamedColor, Processor};
 use eframe::egui::{self, Color32, FontId, Sense, text::LayoutJob, text::TextFormat};
 use tungstenite::Message;
 
-use crate::tema::cores;
+use crate::tema::{self, cores};
 
 /// O que separa as palavras no clique duplo.
 const SEPARADORES: &str = ",│`|\"' ()[]{}<>\t";
@@ -348,6 +348,8 @@ impl TerminalAgente {
         let mut trabalho = LayoutJob::default();
         let mut trecho = String::new();
         let mut cor_trecho = cores().terminal_texto;
+        // A última cor convertida: as células vizinhas quase sempre repetem.
+        let mut ultima_cor: (Option<(Color, Flags)>, Color32) = (None, cores().terminal_texto);
         let mut linha_atual = 0;
         let selecao = conteudo.selection;
         let fundo_selecao = cores().destaque.gamma_multiply(0.35);
@@ -371,7 +373,14 @@ impl TerminalAgente {
                 let pos = rect.min + egui::vec2(margem + celula.point.column.0 as f32 * letra.x, margem + linha as f32 * letra.y);
                 pintor.rect_filled(egui::Rect::from_min_size(pos, egui::vec2(letra.x * largura, letra.y)), 0.0, fundo_selecao);
             }
-            let cor = converter_cor(celula.fg, celula.flags);
+            let chave = (celula.fg, celula.flags & Flags::DIM);
+            let cor = if ultima_cor.0 == Some(chave) {
+                ultima_cor.1
+            } else {
+                let c = converter_cor(celula.fg, celula.flags);
+                ultima_cor = (Some(chave), c);
+                c
+            };
             if cor != cor_trecho {
                 fechar_trecho(&mut trabalho, &mut trecho, cor_trecho, &fonte);
                 cor_trecho = cor;
@@ -605,7 +614,12 @@ fn converter_cor(cor: Color, flags: Flags) -> Color32 {
             _ => cores().terminal_texto,
         },
     };
-    if flags.contains(Flags::DIM) { base.gamma_multiply(0.6) } else { base }
+    // Esmaecido é a mistura com o fundo (não a transparência), e toda cor
+    // passa pelo contraste mínimo: no tema claro, o azul-claro e o cinza que o
+    // Claude Code escolhe para fundo escuro somiam no branco.
+    let p = cores();
+    let (cor, minimo) = if flags.contains(Flags::DIM) { (tema::misturar(base, p.terminal_fundo, 0.4), 3.0) } else { (base, 4.5) };
+    tema::legivel(cor, p.terminal_fundo, p.terminal_texto, minimo)
 }
 
 fn cor_indexada(i: u8) -> Color32 {

@@ -306,7 +306,9 @@ pub fn mostrar(ui: &mut egui::Ui, estado: &mut Quadro, tarefas: &mut Vec<Tarefa>
         // "Aguardando você" com cartões vem em âmbar: é o que pede você.
         let espera = coluna == Coluna::AguardandoVoce && !visiveis.is_empty();
         // Colunas sólidas: o favo fica só atrás delas, sem misturar com os cartões.
-        let translucida = p.superficie;
+        // No claro, a coluna é um poço um pouco abaixo do fundo e os cartões
+        // brancos ficam por cima; no escuro, a superfície já é esse degrau.
+        let translucida = if tema::claro() { tema::misturar(p.fundo, p.borda, 0.35) } else { p.superficie };
         let (tinta, borda) = if recebendo {
             (p.destaque.gamma_multiply(0.12), Stroke::new(1.5, p.destaque))
         } else if espera {
