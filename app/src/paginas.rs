@@ -142,7 +142,7 @@ impl Paginas {
                     self.imagens.insert(id, Estado::Erro(e));
                 }
                 Resposta::Html(Ok(caminho)) => {
-                    if let Err(e) = crate::sistema::abrir_no_sistema(&caminho) {
+                    if let Err(e) = crate::sistema::abrir_pagina_gravada(&caminho) {
                         self.recado = Some((format!("Não consegui abrir no navegador: {e}"), true));
                     }
                 }
