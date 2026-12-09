@@ -93,6 +93,11 @@ pub struct Arvore {
     pastas: HashMap<String, EstadoPasta>,
     abertas: HashSet<String>,
     cursor: Option<String>,
+    /// A pasta que a árvore mostra como raiz ("" é a raiz do lugar): dois
+    /// cliques numa pasta entram nela, e a migalha volta.
+    vista: String,
+    /// As vistas anteriores, para o "voltar".
+    historico: Vec<String>,
     previa: Option<PreviaAberta>,
     /// O markdown abre formatado (a última escolha entre Ler e Código).
     ler_markdown: bool,
@@ -129,6 +134,8 @@ impl Arvore {
             pastas: HashMap::new(),
             abertas: HashSet::new(),
             cursor: None,
+            vista: String::new(),
+            historico: Vec::new(),
             previa: None,
             ler_markdown: true,
             focar: true,
@@ -146,6 +153,8 @@ impl Arvore {
             pastas: HashMap::new(),
             abertas: HashSet::new(),
             cursor: None,
+            vista: String::new(),
+            historico: Vec::new(),
             previa: None,
             ler_markdown: true,
             focar: false,
@@ -153,6 +162,21 @@ impl Arvore {
         };
         a.pastas.insert(String::new(), EstadoPasta::Pronta(raiz));
         a
+    }
+
+    /// Uma pasta já lida (e aberta, se `aberta`), para as fotos.
+    #[cfg(test)]
+    pub fn pasta_de_teste(&mut self, caminho: &str, lista: api::ListaArquivos, aberta: bool) {
+        self.pastas.insert(caminho.to_string(), EstadoPasta::Pronta(lista));
+        if aberta {
+            self.abertas.insert(caminho.to_string());
+        }
+    }
+
+    /// Escolhe a linha, como um clique, para as fotos.
+    #[cfg(test)]
+    pub fn escolher_de_teste(&mut self, caminho: &str) {
+        self.cursor = Some(caminho.to_string());
     }
 
     fn pedir_pasta(&mut self, ctx: &egui::Context, caminho: String) {
@@ -168,6 +192,9 @@ impl Arvore {
     pub fn atualizar(&mut self, ctx: &egui::Context) {
         self.pastas.clear();
         self.pedir_pasta(ctx, String::new());
+        if !self.vista.is_empty() {
+            self.pedir_pasta(ctx, self.vista.clone());
+        }
         let abertas: Vec<String> = self.abertas.iter().cloned().collect();
         for p in abertas {
             self.pedir_pasta(ctx, p);
@@ -181,6 +208,48 @@ impl Arvore {
                 self.pedir_pasta(ctx, caminho.to_string());
             }
         }
+    }
+
+    /// A pasta mostrada como raiz da árvore ("" é a raiz do lugar).
+    pub fn vista(&self) -> &str {
+        &self.vista
+    }
+
+    pub fn pode_voltar(&self) -> bool {
+        !self.historico.is_empty()
+    }
+
+    /// Mostra `caminho` como raiz da árvore (guarda a anterior para voltar).
+    pub fn ir_para(&mut self, ctx: &egui::Context, caminho: &str) {
+        if caminho == self.vista {
+            return;
+        }
+        self.historico.push(std::mem::replace(&mut self.vista, caminho.to_string()));
+        if !self.pastas.contains_key(caminho) {
+            self.pedir_pasta(ctx, caminho.to_string());
+        }
+        self.cursor = None;
+    }
+
+    /// Sobe um nível; a pasta de onde se saiu fica escolhida.
+    pub fn subir(&mut self, ctx: &egui::Context) {
+        if self.vista.is_empty() {
+            return;
+        }
+        let saiu = self.vista.clone();
+        let acima = pai(&saiu).unwrap_or("").to_string();
+        self.ir_para(ctx, &acima);
+        self.cursor = Some(saiu);
+    }
+
+    /// Volta para a vista anterior; a de onde se saiu fica escolhida.
+    pub fn voltar(&mut self, ctx: &egui::Context) {
+        let Some(anterior) = self.historico.pop() else { return };
+        let saiu = std::mem::replace(&mut self.vista, anterior);
+        if !self.pastas.contains_key(&self.vista) {
+            self.pedir_pasta(ctx, self.vista.clone());
+        }
+        self.cursor = Some(saiu);
     }
 
     pub fn abrir_previa(&mut self, ctx: &egui::Context, caminho: &str, mostrar: bool) {
@@ -241,7 +310,7 @@ impl Arvore {
     /// (ou "carregando", "vazia", o erro e o aviso de lista cortada).
     pub fn linhas(&self) -> Vec<Linha> {
         let mut saida = Vec::new();
-        self.achatar("", 0, &mut saida);
+        self.achatar(&self.vista, 0, &mut saida);
         saida
     }
 
@@ -255,7 +324,7 @@ impl Arvore {
                 }
                 for e in &lista.entradas {
                     // A pasta .git na raiz não é para ler: só ocupa a primeira linha.
-                    if nivel == 0 && e.pasta && e.nome == ".git" {
+                    if pasta.is_empty() && e.pasta && e.nome == ".git" {
                         continue;
                     }
                     let caminho = juntar(pasta, &e.nome);
@@ -291,6 +360,14 @@ impl Arvore {
         let tecla = |k| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, k));
         if tecla(Key::Escape) {
             self.previa = None;
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::ALT, Key::ArrowLeft)) {
+            self.voltar(ctx);
+            return;
+        }
+        if tecla(Key::Backspace) {
+            self.subir(ctx);
             return;
         }
         let entradas: Vec<(&String, &api::Entrada, bool)> = linhas
@@ -479,25 +556,20 @@ impl Arvore {
                 let realcada = escolhida || (resposta.hovered() && !entrada.ignorada);
                 // As guias de recuo, como num editor: um fio por nível aberto.
                 for k in 0..*nivel {
-                    let gx = recuo(k) + 6.0;
-                    pintor.vline(gx, rect.y_range(), Stroke::new(1.0, p.borda.gamma_multiply(0.7)));
+                    let gx = recuo(k) + 8.0;
+                    pintor.vline(gx, rect.y_range(), Stroke::new(1.0, p.borda.gamma_multiply(0.55)));
                 }
-                if pasta_que_abre {
-                    let c = pos2(x + 6.0, rect.center().y);
-                    let cor = if resposta.hovered() { p.texto } else { p.suave };
-                    let pontos = if *aberta {
-                        vec![c + vec2(-4.0, -2.0), c + vec2(4.0, -2.0), c + vec2(0.0, 3.0)]
-                    } else {
-                        vec![c + vec2(-2.0, -4.0), c + vec2(3.0, 0.0), c + vec2(-2.0, 4.0)]
-                    };
-                    pintor.add(egui::Shape::convex_polygon(pontos, cor, Stroke::NONE));
-                }
-                // O ícone do que é: pasta, imagem, texto ou código.
-                let icone = if entrada.pasta { tema::Icone::Pasta } else { icone_do_arquivo(&entrada.nome) };
-                let cor_icone = if entrada.ignorada { p.suave.gamma_multiply(0.6) } else { p.suave };
-                tema::desenhar_icone(&pintor, pos2(x + 22.0, rect.center().y), icone, cor_icone);
+                // O ícone do que é, como no Zed: a pasta aberta ou fechada
+                // (sem a setinha) e o arquivo com a cor apagada do tipo.
+                icone_da_entrada(&pintor, pos2(x + 8.0, rect.center().y), &entrada.nome, entrada.pasta, *aberta, entrada.ignorada);
                 let fonte = FontId::proportional(13.0);
-                let cor_nome = if entrada.ignorada { p.suave } else { p.texto };
+                let cor_nome = if entrada.ignorada {
+                    p.suave
+                } else if escolhida {
+                    p.texto
+                } else {
+                    tema::misturar(p.texto, p.suave, 0.22)
+                };
                 // O que mudou na branch: a letra no lugar do tamanho (A novo, M
                 // mudou); a pasta com algo mudado dentro ganha um ponto.
                 let mudanca = mudadas.get(caminho.as_str());
@@ -515,7 +587,7 @@ impl Arvore {
                 if mudou_dentro {
                     pintor.circle_filled(pos2(rect.right() - 12.0, rect.center().y), 3.0, p.alerta);
                 }
-                let x_nome = x + 34.0;
+                let x_nome = x + 22.0;
                 let largura_nome = rect.right() - x_nome - g_tam.size().x - 12.0 - if entrada.link { 16.0 } else { 0.0 };
                 let g = tema::cortar(&pintor, &entrada.nome, egui::TextFormat::simple(fonte, cor_nome), largura_nome.max(20.0), 1, true);
                 let fim_nome = x_nome + g.size().x;
@@ -530,11 +602,16 @@ impl Arvore {
                 } else if entrada.link {
                     resposta.on_hover_text("Link: não é seguido")
                 } else if entrada.pasta {
-                    resposta.on_hover_cursor(egui::CursorIcon::PointingHand)
+                    resposta.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Dois cliques entram na pasta")
                 } else {
                     resposta.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("{caminho} · {}", registro::tamanho(entrada.bytes)))
                 };
-                if resposta.clicked() {
+                if resposta.double_clicked() && pasta_que_abre {
+                    // Dois cliques: a pasta vira a raiz da árvore (o
+                    // primeiro clique abriu, o segundo fechou; tanto faz).
+                    self.ir_para(ctx, caminho);
+                    ctx.memory_mut(|m| m.request_focus(id_foco));
+                } else if resposta.clicked() {
                     self.cursor = Some(caminho.clone());
                     ctx.memory_mut(|m| m.request_focus(id_foco));
                     if pasta_que_abre {
@@ -635,6 +712,146 @@ impl Arvore {
         }
         if mostrar_mesmo_assim {
             self.abrir_previa(&ctx, &caminho, true);
+        }
+    }
+}
+
+/// A cor apagada de cada tipo de arquivo (no tema claro, mais escura para
+/// ler no fundo branco). None: o cinza do texto suave.
+fn cor_do_tipo(nome: &str) -> Option<Color32> {
+    let minusculo = nome.to_ascii_lowercase();
+    let ext = minusculo.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+    let hex = match ext {
+        _ if minusculo.starts_with(".git") => 0xd56b52,
+        "md" | "markdown" | "txt" | "rst" | "adoc" => 0x8f9bb3,
+        "mmd" | "mermaid" => 0xc58ad6,
+        "puml" | "plantuml" | "pu" => 0xd6a05a,
+        "drawio" | "dio" => 0xe0884a,
+        "json" | "yaml" | "yml" | "toml" | "xml" | "ini" | "cfg" | "env" => 0xcbb35a,
+        "ts" | "tsx" => 0x5f93d6,
+        "js" | "jsx" | "mjs" | "cjs" => 0xd6c35a,
+        "rs" => 0xd58a5a,
+        "go" | "mod" | "sum" => 0x5fb3c9,
+        "py" => 0x6f9ed6,
+        "dart" => 0x5fa8d6,
+        "java" | "kt" | "kts" | "gradle" => 0xd67a5a,
+        "sh" | "bash" | "zsh" | "ps1" | "bat" => 0x8fbf6f,
+        "sql" => 0xc9a35f,
+        "css" | "scss" | "less" => 0x6f8fe0,
+        "html" | "htm" | "vue" | "svelte" => 0xe07a5a,
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" => 0x5fb39b,
+        _ => return None,
+    };
+    let c = Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
+    Some(if tema::claro() { tema::misturar(c, cores().texto, 0.3) } else { c })
+}
+
+/// O ícone de uma linha da árvore: a pasta (aberta ou fechada) ou o
+/// arquivo, desenhado pelo tipo e na cor dele.
+fn icone_da_entrada(pintor: &egui::Painter, c: egui::Pos2, nome: &str, pasta: bool, aberta: bool, apagado: bool) {
+    let p = cores();
+    let mut cor = if pasta { p.suave } else { cor_do_tipo(nome).unwrap_or(p.suave) };
+    if apagado {
+        cor = cor.gamma_multiply(0.55);
+    }
+    let traco = Stroke::new(1.3, cor);
+    let linha = |pts: Vec<egui::Pos2>| pintor.add(egui::Shape::line(pts, traco));
+    if pasta {
+        if aberta {
+            linha(vec![c + vec2(-6.5, 5.0), c + vec2(-6.5, -4.5), c + vec2(-2.5, -4.5), c + vec2(-1.0, -3.0), c + vec2(4.5, -3.0), c + vec2(4.5, -1.0)]);
+            linha(vec![c + vec2(-6.5, 5.0), c + vec2(-4.5, -0.5), c + vec2(7.0, -0.5), c + vec2(5.0, 5.0), c + vec2(-6.5, 5.0)]);
+        } else {
+            linha(vec![
+                c + vec2(-6.5, -4.5),
+                c + vec2(-2.5, -4.5),
+                c + vec2(-1.0, -3.0),
+                c + vec2(6.5, -3.0),
+                c + vec2(6.5, 5.0),
+                c + vec2(-6.5, 5.0),
+                c + vec2(-6.5, -4.5),
+            ]);
+        }
+        return;
+    }
+    let minusculo = nome.to_ascii_lowercase();
+    let ext = minusculo.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+    let sigla = |texto: &str| {
+        pintor.rect_stroke(Rect::from_center_size(c, vec2(13.0, 11.0)), CornerRadius::same(3), traco, StrokeKind::Middle);
+        pintor.text(c + vec2(0.0, 0.5), Align2::CENTER_CENTER, texto, FontId::proportional(6.5), cor);
+    };
+    match ext {
+        _ if minusculo.starts_with(".git") => {
+            pintor.circle_stroke(c + vec2(-3.0, -4.0), 1.6, traco);
+            pintor.circle_stroke(c + vec2(-3.0, 4.5), 1.6, traco);
+            pintor.circle_stroke(c + vec2(3.5, -1.0), 1.6, traco);
+            pintor.line_segment([c + vec2(-3.0, -2.4), c + vec2(-3.0, 2.9)], traco);
+            linha(vec![c + vec2(3.5, 0.6), c + vec2(3.0, 2.0), c + vec2(-2.0, 2.6)]);
+        }
+        "md" | "markdown" | "txt" | "rst" | "adoc" => {
+            for (y, l) in [(-4.0, 11.0), (-0.5, 11.0), (3.0, 11.0), (6.5, 7.0)] {
+                pintor.line_segment([c + vec2(-5.5, y - 1.0), c + vec2(-5.5 + l, y - 1.0)], traco);
+            }
+        }
+        "mmd" | "mermaid" | "puml" | "plantuml" | "pu" | "drawio" | "dio" => {
+            // Duas caixas ligadas: um diagrama.
+            pintor.rect_stroke(Rect::from_min_size(c + vec2(-6.5, -6.0), vec2(5.5, 4.5)), CornerRadius::same(1), traco, StrokeKind::Middle);
+            pintor.rect_stroke(Rect::from_min_size(c + vec2(1.0, 1.5), vec2(5.5, 4.5)), CornerRadius::same(1), traco, StrokeKind::Middle);
+            linha(vec![c + vec2(-3.75, -1.5), c + vec2(-3.75, 3.75), c + vec2(1.0, 3.75)]);
+        }
+        "json" | "yaml" | "yml" | "toml" | "xml" | "ini" | "cfg" | "env" | "lock" => {
+            linha(vec![
+                c + vec2(-2.0, -6.0),
+                c + vec2(-4.0, -5.0),
+                c + vec2(-4.0, -1.0),
+                c + vec2(-6.0, 0.0),
+                c + vec2(-4.0, 1.0),
+                c + vec2(-4.0, 5.0),
+                c + vec2(-2.0, 6.0),
+            ]);
+            linha(vec![
+                c + vec2(2.0, -6.0),
+                c + vec2(4.0, -5.0),
+                c + vec2(4.0, -1.0),
+                c + vec2(6.0, 0.0),
+                c + vec2(4.0, 1.0),
+                c + vec2(4.0, 5.0),
+                c + vec2(2.0, 6.0),
+            ]);
+        }
+        "ts" | "tsx" => sigla("TS"),
+        "js" | "jsx" | "mjs" | "cjs" => sigla("JS"),
+        "rs" => sigla("RS"),
+        "go" => sigla("GO"),
+        "py" => sigla("PY"),
+        "sql" => {
+            pintor.add(egui::Shape::ellipse_stroke(c + vec2(0.0, -4.0), vec2(5.5, 2.0), traco));
+            pintor.line_segment([c + vec2(-5.5, -4.0), c + vec2(-5.5, 4.5)], traco);
+            pintor.line_segment([c + vec2(5.5, -4.0), c + vec2(5.5, 4.5)], traco);
+            pintor.add(egui::Shape::line(
+                (0..=12)
+                    .map(|i| {
+                        let a = std::f32::consts::PI * i as f32 / 12.0;
+                        c + vec2(5.5 * a.cos(), 4.5 + 2.0 * a.sin())
+                    })
+                    .collect(),
+                traco,
+            ));
+        }
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" => tema::desenhar_icone(pintor, c, tema::Icone::Imagem, cor),
+        "sh" | "bash" | "zsh" | "ps1" | "bat" => {
+            linha(vec![c + vec2(-5.5, -3.5), c + vec2(-2.0, 0.0), c + vec2(-5.5, 3.5)]);
+            pintor.line_segment([c + vec2(0.0, 4.0), c + vec2(5.5, 4.0)], traco);
+        }
+        _ => {
+            let icone = icone_do_arquivo(nome);
+            if matches!(icone, tema::Icone::Codigo) {
+                linha(vec![c + vec2(-2.5, -5.0), c + vec2(-6.5, 0.0), c + vec2(-2.5, 5.0)]);
+                linha(vec![c + vec2(2.5, -5.0), c + vec2(6.5, 0.0), c + vec2(2.5, 5.0)]);
+            } else {
+                // A folha com o canto dobrado.
+                linha(vec![c + vec2(-4.5, -6.0), c + vec2(1.5, -6.0), c + vec2(5.0, -2.5), c + vec2(5.0, 6.0), c + vec2(-4.5, 6.0), c + vec2(-4.5, -6.0)]);
+                linha(vec![c + vec2(1.5, -6.0), c + vec2(1.5, -2.5), c + vec2(5.0, -2.5)]);
+            }
         }
     }
 }
@@ -799,6 +1016,8 @@ mod testes {
             pastas: HashMap::new(),
             abertas: HashSet::new(),
             cursor: None,
+            vista: String::new(),
+            historico: Vec::new(),
             previa: None,
             ler_markdown: true,
             focar: false,
@@ -822,6 +1041,14 @@ mod testes {
         assert_eq!(a.linhas()[1], Linha::Vazia { nivel: 1 });
         assert_eq!(pai("src/main.rs"), Some("src"));
         assert_eq!(pai("README.md"), Some(""));
+        // Entrar em src: ela vira a raiz, sem recuo; voltar devolve a raiz.
+        let ctx = egui::Context::default();
+        a.ir_para(&ctx, "src");
+        assert_eq!(a.linhas(), vec![Linha::Vazia { nivel: 0 }]);
+        assert!(a.pode_voltar());
+        a.voltar(&ctx);
+        assert_eq!(a.vista(), "");
+        assert_eq!(a.cursor.as_deref(), Some("src"));
     }
 
     #[test]

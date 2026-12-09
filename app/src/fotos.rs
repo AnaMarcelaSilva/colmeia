@@ -591,6 +591,88 @@ fn tarefa_arquivos_comeco() {
     foto(&mut h, "tarefa-arquivos-comeco");
 }
 
+/// A árvore no estilo novo: ícones pela cor do tipo, pasta aberta e
+/// fechada, e a migalha. `entrar`: dois cliques numa pasta (ela vira a raiz).
+fn arvore_de_pastas(entrar: bool) -> (arquivos::AbaArquivos, Vec<arquivos::Lugar>) {
+    let entrada = |nome: &str, pasta: bool| api::Entrada { nome: nome.into(), pasta, link: false, ignorada: false, bytes: 900, sensivel: false };
+    let lista = |e: Vec<api::Entrada>| api::ListaArquivos { entradas: e, mais: false };
+    let raiz = lista(vec![
+        entrada("docs", true),
+        entrada("src", true),
+        entrada("tests", true),
+        entrada("public", true),
+        entrada(".gitignore", false),
+        entrada("package.json", false),
+        entrada("tsconfig.json", false),
+        entrada("README.md", false),
+        entrada("vite.config.ts", false),
+    ]);
+    let mudanca = |caminho: &str, estado: &str| api::Mudanca { caminho: caminho.into(), estado: estado.into(), mais: 3, menos: 1, binario: false };
+    let mudancas = api::Mudancas {
+        base: "main".into(),
+        arquivos: vec![mudanca("docs/fluxo-do-cupom.md", "M"), mudanca("docs/fluxo-pagamento.mmd", "A"), mudanca("src/telas/Cupom.tsx", "A")],
+        mais: false,
+    };
+    let mut aba = arquivos::AbaArquivos::de_teste(api::Origem::Tarefa(62), raiz, mudancas);
+    let arvore = aba.arvore_de_teste();
+    arvore.pasta_de_teste(
+        "docs",
+        lista(vec![
+            entrada("arquitetura.md", false),
+            entrada("fluxo-do-cupom.md", false),
+            entrada("fluxo-pagamento.mmd", false),
+            entrada("sequencia-login.puml", false),
+            entrada("telas.drawio", false),
+        ]),
+        !entrar,
+    );
+    arvore.pasta_de_teste("src", lista(vec![entrada("carrinho", true), entrada("telas", true), entrada("main.tsx", false), entrada("api.go", false)]), true);
+    arvore.pasta_de_teste(
+        "src/telas",
+        lista(vec![
+            entrada("componentes", true),
+            entrada("Cupom.tsx", false),
+            entrada("Carrinho.tsx", false),
+            entrada("estilo.css", false),
+            entrada("logo.svg", false),
+        ]),
+        entrar,
+    );
+    arvore.pasta_de_teste("src/telas/componentes", lista(vec![entrada("Botao.tsx", false), entrada("Campo.tsx", false)]), false);
+    let ctx = egui::Context::default();
+    if entrar {
+        arvore.ir_para(&ctx, "src/telas");
+        arvore.escolher_de_teste("src/telas/Cupom.tsx");
+    } else {
+        arvore.escolher_de_teste("docs/fluxo-do-cupom.md");
+    }
+    let lugares = vec![
+        arquivos::Lugar { origem: api::Origem::Tarefa(62), nome: "Esta tarefa (a cópia dela)".into(), pasta: "/home/voce/projetos/loja-web".into() },
+        arquivos::Lugar { origem: api::Origem::Projeto(1), nome: "loja-web inteiro".into(), pasta: "/home/voce/projetos/loja-web".into() },
+    ];
+    (aba, lugares)
+}
+
+#[test]
+fn tarefa_arquivos_arvore() {
+    let (mut aba, lugares) = arvore_de_pastas(false);
+    let mut h = harness(1600.0, 900.0, move |ui| {
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
+        aba.mostrar(ui, ui.max_rect().shrink(20.0), &lugares, None);
+    });
+    foto(&mut h, "tarefa-arquivos-arvore");
+}
+
+#[test]
+fn tarefa_arquivos_dentro_da_pasta() {
+    let (mut aba, lugares) = arvore_de_pastas(true);
+    let mut h = harness(1600.0, 900.0, move |ui| {
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
+        aba.mostrar(ui, ui.max_rect().shrink(20.0), &lugares, None);
+    });
+    foto(&mut h, "tarefa-arquivos-dentro-da-pasta");
+}
+
 /// A Visão geral do workspace: os números, o que espera você, o que roda, o quadro resumido.
 #[test]
 fn visao_geral() {
