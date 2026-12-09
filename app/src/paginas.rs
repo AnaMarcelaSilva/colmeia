@@ -156,7 +156,8 @@ impl Paginas {
                             {
                                 p.anexo_id = anexo;
                             }
-                            self.recado = Some(("Está na daily: aparece no slide da tarefa.".into(), false));
+                            let texto = if anexo == 0 { "Saiu da daily." } else { "Está na daily: aparece no slide da tarefa, como uma seção." };
+                            self.recado = Some((texto.into(), false));
                         }
                         Err(e) => self.recado = Some((e, true)),
                     }
@@ -301,8 +302,15 @@ impl Paginas {
         });
         let levando = self.levando == Some(pg.id);
         if pg.anexo_id != 0 {
-            tema::Pilula::neutra("Na daily").pintar(barra.painter(), barra.cursor().right_top() - vec2(80.0, -1.0));
-            barra.add_space(84.0);
+            // Já está lá: clicar de novo tira.
+            if tema::chip_alternar(&mut barra, if levando { "Tirando…" } else { "Na daily" }, true).on_hover_text("Clique para tirar da daily").clicked()
+                && !levando
+            {
+                self.levando = Some(pg.id);
+                self.recado = None;
+                let id = pg.id;
+                em_segundo_plano(&self.canal.0, &ctx, move || Resposta::Daily(id, api::tirar_pagina_da_daily(id).map(|_| 0)));
+            }
         } else if tema::botao_principal(&mut barra, if levando { "Levando…" } else { "Levar para a daily" }, !levando)
             .on_hover_text("A página vira uma imagem da tarefa, no slide da daily e da sprint")
             .clicked()

@@ -79,6 +79,32 @@ func TestPaginasPublicadas(t *testing.T) {
 		if _, r2 := pedirComo(t, tokenTela, "POST", srv.URL+"/v1/paginas/2/daily", nil); r2["anexo"] != r["anexo"] {
 			t.Errorf("duplicou: %v %v", r, r2)
 		}
+		// No slide, o anexo é a página (com o título), e fechar fica guardado.
+		if status, _ := pedirComo(t, tokenTela, "PATCH", srv.URL+"/v1/paginas/2", map[string]any{"fechada": true}); status != http.StatusOK {
+			t.Fatalf("fechar: %d", status)
+		}
+		_, deck := pedirComo(t, tokenTela, "GET", srv.URL+"/v1/perfis/1/apresentacao?tipo=daily", nil)
+		achou := false
+		slides, _ := deck["slides"].([]any)
+		for _, sl := range slides {
+			anexos, _ := sl.(map[string]any)["anexos"].([]any)
+			for _, a := range anexos {
+				a := a.(map[string]any)
+				if a["id"] == r["anexo"] {
+					achou = a["pagina"] == 2.0 && a["titulo"] == "Arquitetura do checkout" && a["fechada"] == true
+				}
+			}
+		}
+		if !achou {
+			t.Errorf("o slide não marcou a página: %v", slides)
+		}
+		// Tirar da daily: o anexo sai e a página volta a não estar lá.
+		if status, _ := pedirComo(t, tokenTela, "DELETE", srv.URL+"/v1/paginas/2/daily", nil); status != http.StatusOK {
+			t.Fatalf("tirar: %d", status)
+		}
+		if _, lista := pedirListaComo(t, tokenTela, srv.URL+"/v1/tarefas/1/paginas"); lista[0]["anexo_id"] != nil {
+			t.Errorf("continua na daily: %v", lista)
+		}
 	}
 
 	if status, _, _ := pedirBytesComo(t, tokenTela, "DELETE", srv.URL+"/v1/paginas/2"); status != http.StatusOK {

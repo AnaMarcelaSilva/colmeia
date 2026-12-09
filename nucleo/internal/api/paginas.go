@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -14,8 +15,10 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/anexos"
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/arquivos"
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/dados"
+	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/linha"
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/navegador"
 )
 
@@ -37,6 +40,8 @@ func (s *Servidor) rotasPaginas(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/paginas/{id}/html", s.htmlDaPagina)
 	mux.HandleFunc("GET /v1/paginas/{id}/imagem", s.imagemDaPagina)
 	mux.HandleFunc("POST /v1/paginas/{id}/daily", s.paginaParaDaily)
+	mux.HandleFunc("DELETE /v1/paginas/{id}/daily", s.tirarPaginaDaDaily)
+	mux.HandleFunc("PATCH /v1/paginas/{id}", s.mudarPagina)
 	mux.HandleFunc("DELETE /v1/paginas/{id}", s.removerPagina)
 }
 
@@ -281,6 +286,84 @@ func (s *Servidor) paginaParaDaily(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	responderJSON(w, map[string]any{"anexo": anexo.ID})
+}
+
+// marcarPaginas diz, nos anexos do deck, quais são páginas levadas para a
+// reunião (o slide mostra como seção com título).
+func (s *Servidor) marcarPaginas(ctx context.Context, deck *linha.Deck) error {
+	var ids []int64
+	for _, sl := range deck.Slides {
+		for _, a := range sl.Anexos {
+			ids = append(ids, a.ID)
+		}
+	}
+	paginas, err := s.Banco.PaginasDosAnexos(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for i := range deck.Slides {
+		for k := range deck.Slides[i].Anexos {
+			a := &deck.Slides[i].Anexos[k]
+			if p, ok := paginas[a.ID]; ok {
+				a.Pagina, a.Titulo, a.Fechada = p.ID, p.Titulo, p.Fechada
+			}
+		}
+	}
+	return nil
+}
+
+// tirarPaginaDaDaily: o anexo da página sai (como pelo × do slide).
+func (s *Servidor) tirarPaginaDaDaily(w http.ResponseWriter, r *http.Request) {
+	id, err := idDaRota(r)
+	if err != nil {
+		responderErro(w, err)
+		return
+	}
+	p, err := s.Banco.Pagina(r.Context(), id)
+	if err != nil {
+		responderErro(w, err)
+		return
+	}
+	if p.AnexoID != 0 {
+		anexo, emUso, err := s.Banco.RemoverAnexo(r.Context(), p.AnexoID)
+		if err != nil && !errors.Is(err, dados.ErrNaoEncontrado) {
+			responderErro(w, err)
+			return
+		}
+		if err == nil && !emUso {
+			if caminho, err := anexos.Caminho(s.pastaAnexos(anexo.PerfilID), anexo.Sha256, anexo.Formato); err == nil {
+				os.Remove(caminho)
+			}
+		}
+	}
+	if err := s.Banco.PaginaNaDaily(r.Context(), p.ID, 0); err != nil {
+		responderErro(w, err)
+		return
+	}
+	responderJSON(w, map[string]any{})
+}
+
+// mudarPagina: por ora, só se a seção fica fechada no slide.
+func (s *Servidor) mudarPagina(w http.ResponseWriter, r *http.Request) {
+	id, err := idDaRota(r)
+	if err != nil {
+		responderErro(w, err)
+		return
+	}
+	var pedido struct {
+		Fechada *bool `json:"fechada"`
+	}
+	if err := ler(r, &pedido); err != nil {
+		responderErro(w, err)
+		return
+	}
+	if pedido.Fechada != nil {
+		if err := s.Banco.FecharPagina(r.Context(), id, *pedido.Fechada); err != nil {
+			responderErro(w, err)
+			return
+		}
+	}
+	responderJSON(w, map[string]any{})
 }
 
 func (s *Servidor) removerPagina(w http.ResponseWriter, r *http.Request) {

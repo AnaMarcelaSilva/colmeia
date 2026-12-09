@@ -720,6 +720,44 @@ fn tarefa_arquivos_leitura() {
     foto(&mut h, "tarefa-arquivos-leitura");
 }
 
+/// Na daily, as páginas levadas viram seções com título e setinha: a
+/// arquitetura aberta, as outras fechadas.
+#[test]
+fn daily_slide_com_paginas() {
+    let mut deck = deck_daily();
+    let pagina = |id: i64, pagina: i64, titulo: &str, fechada: bool| -> api::AnexoSlide {
+        serde_json::from_value(serde_json::json!({"id": id, "tipo": "imagem", "bytes": 1, "largura": 2000, "altura": 1100, "pagina": pagina, "titulo": titulo, "fechada": fechada})).unwrap()
+    };
+    deck.slides[0].anexos =
+        vec![pagina(901, 3, "Arquitetura da loja-web", false), pagina(902, 2, "Tabelas do carrinho", true), pagina(903, 1, "Fluxo do cupom de desconto", true)];
+    let tarefa = deck.slides[0].tarefa_id;
+    let mut apresentacao: Option<crate::apresentacao::Apresentacao> = None;
+    let mut favo = tema::Favo::default();
+    let modelo = crate::dados::Modelo::default();
+    let mut h = harness(1600.0, 900.0, move |ui| {
+        let a = apresentacao.get_or_insert_with(|| {
+            let mut a = crate::apresentacao::Apresentacao::nova(
+                ui.ctx(),
+                1,
+                api::Recorte::Perfil,
+                None,
+                Some(deck.clone()),
+                crate::apresentacao::Inicio::Tarefa(tarefa),
+                true,
+                // Já "em Leitura": a apresentação não troca o tema global (que
+                // as outras fotos, em paralelo, usam); a foto sai no escuro.
+                tema::Escolha::Leitura,
+                false,
+            );
+            let img = registro::decodificar(include_bytes!("../tests/dados/pagina-arquitetura.png"), None).unwrap();
+            a.pagina_de_teste(ui.ctx(), 901, img);
+            a
+        });
+        a.mostrar(ui, &mut favo, &modelo, 0.0);
+    });
+    foto(&mut h, "daily-slide-com-paginas");
+}
+
 /// As páginas que os agentes publicam: a lista, o Archify no pé e a
 /// página desenhada no meio (o PNG de verdade, do Chrome).
 #[test]

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 )
 
 // Pagina é uma página HTML que um agente publicou na tarefa (uma explicação,
@@ -19,6 +20,9 @@ type Pagina struct {
 	Bytes    int    `json:"bytes"`
 	CriadoEm string `json:"criado_em"`
 	AnexoID  int64  `json:"anexo_id,omitempty"`
+	// Fechada: no slide da reunião, a seção da página fica fechada (só o
+	// título); vale para todas as reuniões, do jeito que ela deixou.
+	Fechada bool `json:"fechada,omitempty"`
 }
 
 const colunasPaginas = `
@@ -30,7 +34,8 @@ const colunasPaginas = `
 	bytes INTEGER NOT NULL,
 	criado_em TEXT NOT NULL,
 	anexo_id INTEGER NOT NULL DEFAULT 0,
-	removida INTEGER NOT NULL DEFAULT 0
+	removida INTEGER NOT NULL DEFAULT 0,
+	fechada INTEGER NOT NULL DEFAULT 0
 `
 
 // NovaPagina é o que a API sabe ao receber o HTML.
@@ -77,10 +82,51 @@ func (b *Banco) CriarPagina(ctx context.Context, n NovaPagina) (Pagina, error) {
 	return p, err
 }
 
-const colunasPagina = `id, perfil_id, tarefa_id, titulo, sha256, bytes, criado_em, anexo_id`
+// O anexo só conta enquanto não foi removido (tirado do slide pelo ×).
+const colunasPagina = `id, perfil_id, tarefa_id, titulo, sha256, bytes, criado_em,
+	CASE WHEN EXISTS (SELECT 1 FROM anexos WHERE anexos.id = paginas.anexo_id AND anexos.removido = 0) THEN anexo_id ELSE 0 END, fechada`
 
 func escanearPagina(l escaneavel, p *Pagina) error {
-	return l.Scan(&p.ID, &p.PerfilID, &p.TarefaID, &p.Titulo, &p.Sha256, &p.Bytes, &p.CriadoEm, &p.AnexoID)
+	return l.Scan(&p.ID, &p.PerfilID, &p.TarefaID, &p.Titulo, &p.Sha256, &p.Bytes, &p.CriadoEm, &p.AnexoID, &p.Fechada)
+}
+
+// PaginasDosAnexos: as páginas que viraram estes anexos, pelo anexo.
+func (b *Banco) PaginasDosAnexos(ctx context.Context, anexos []int64) (map[int64]Pagina, error) {
+	m := map[int64]Pagina{}
+	if len(anexos) == 0 {
+		return m, nil
+	}
+	args := make([]any, len(anexos))
+	for i, a := range anexos {
+		args[i] = a
+	}
+	linhas, err := b.db.QueryContext(ctx, `SELECT `+colunasPagina+` FROM paginas WHERE removida = 0 AND anexo_id IN (?`+strings.Repeat(`, ?`, len(anexos)-1)+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer linhas.Close()
+	for linhas.Next() {
+		var p Pagina
+		if err := escanearPagina(linhas, &p); err != nil {
+			return nil, err
+		}
+		if p.AnexoID != 0 {
+			m[p.AnexoID] = p
+		}
+	}
+	return m, linhas.Err()
+}
+
+// FecharPagina guarda se a seção da página fica fechada no slide.
+func (b *Banco) FecharPagina(ctx context.Context, id int64, fechada bool) error {
+	r, err := b.db.ExecContext(ctx, `UPDATE paginas SET fechada = ? WHERE id = ? AND removida = 0`, fechada, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := r.RowsAffected(); n == 0 {
+		return ErrNaoEncontrado
+	}
+	return nil
 }
 
 // Pagina devolve a página (não removida).

@@ -574,6 +574,14 @@ pub struct AnexoSlide {
     pub largura: u32,
     #[serde(default)]
     pub altura: u32,
+    /// Uma página publicada levada para a reunião: o slide mostra como
+    /// seção com o título, aberta ou fechada (do jeito que ficou).
+    #[serde(default)]
+    pub pagina: i64,
+    #[serde(default)]
+    pub titulo: String,
+    #[serde(default)]
+    pub fechada: bool,
 }
 
 impl AnexoSlide {
@@ -641,6 +649,10 @@ pub struct Slide {
     /// A lousa da tarefa, quando tem itens (os itens vêm sob demanda).
     #[serde(default)]
     pub lousa: Option<ResumoLousa>,
+    /// As páginas levadas para a reunião, separadas dos `anexos` ao chegar
+    /// o deck (os anexos ficam só com as capturas e os vídeos).
+    #[serde(skip)]
+    pub paginas: Vec<AnexoSlide>,
     /// O que a reunião mostra da tarefa: o tópico e a frase do slide e os
     /// cartões da coluna dela na lousa da reunião (o núcleo manda sempre).
     #[serde(default)]
@@ -2181,6 +2193,16 @@ pub fn html_da_pagina(id: i64) -> Result<Vec<u8>, String> {
         (200, corpo) => Ok(corpo),
         (status, corpo) => Err(serde_json::from_slice::<Erro>(&corpo).map(|e| e.erro).unwrap_or_else(|_| erro_sem_corpo(status))),
     }
+}
+
+/// Tira a página da daily (o anexo dela sai).
+pub fn tirar_pagina_da_daily(id: i64) -> Result<(), String> {
+    chamar::<Ok>("DELETE", &format!("/v1/paginas/{id}/daily"), None).map(|_| ())
+}
+
+/// Guarda se a seção da página fica fechada no slide.
+pub fn fechar_pagina(id: i64, fechada: bool) -> Result<(), String> {
+    chamar::<Ok>("PATCH", &format!("/v1/paginas/{id}"), Some(json!({ "fechada": fechada }))).map(|_| ())
 }
 
 /// Leva a página para a daily (vira um anexo-imagem da tarefa). Devolve o anexo.
