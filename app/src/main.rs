@@ -2840,6 +2840,41 @@ impl Colmeia {
         // Ctrl+Shift+E os Arquivos (de novo, voltam ao Terminal);
         // Ctrl+Shift+B captura o navegador. Na aba Arquivos, Ctrl+P busca
         // pelo nome e Ctrl+Shift+F pelo texto.
+        // Alt+↓/↑: o próximo (ou o anterior) terminal desta tarefa; Alt+→/←: a
+        // próxima (ou a anterior) tarefa com agente. Saem da fila antes do
+        // terminal, então valem com ou sem foco nele.
+        if let Tela::Tarefa { id, foco } = self.tela {
+            let alt = |tecla| ctx.input_mut(|i| i.consume_key(Modifiers::ALT, tecla));
+            let agente = if alt(Key::ArrowDown) {
+                Some(1)
+            } else if alt(Key::ArrowUp) {
+                Some(-1)
+            } else {
+                None
+            };
+            let tarefa = if alt(Key::ArrowRight) {
+                Some(1)
+            } else if alt(Key::ArrowLeft) {
+                Some(-1)
+            } else {
+                None
+            };
+            if let Some(passo) = agente
+                && let Some(t) = self.modelo.tarefas.iter().find(|t| t.id == id)
+                && let Some(proximo) = vizinho(&t.agentes.iter().map(|a| a.id).collect::<Vec<_>>(), foco, passo)
+                && proximo != foco
+            {
+                self.tela = Tela::Tarefa { id, foco: proximo };
+                self.aba = tarefa::Aba::Terminal;
+                self.foco_pendente = Some(proximo);
+            }
+            if let Some(passo) = tarefa
+                && let Some(outra) = vizinho(&self.tarefas_com_terminal(id), id, passo)
+                && outra != id
+            {
+                self.abrir_tarefa(outra, None);
+            }
+        }
         if let Tela::Tarefa { id, .. } = self.tela {
             let numeros = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6];
             for (aba, tecla) in tarefa::Aba::TODAS.into_iter().zip(numeros) {
@@ -2868,6 +2903,26 @@ impl Colmeia {
                 }
             }
         }
+    }
+
+    /// As tarefas com terminal para o Alt+→/←, na ordem da barra lateral
+    /// (workspace, projeto e quadro): as em andamento com agente, as
+    /// conversas soltas no fim, e sempre a tarefa `atual`.
+    fn tarefas_com_terminal(&self, atual: i64) -> Vec<i64> {
+        let ordem = |projeto: i64| self.modelo.projetos.iter().position(|p| p.id == projeto).unwrap_or(usize::MAX);
+        let mut lista: Vec<&dados::Tarefa> = self
+            .modelo
+            .tarefas
+            .iter()
+            .filter(|t| {
+                t.id == atual
+                    || (!t.agentes.is_empty()
+                        && (t.agentes.iter().any(|a| a.ativo) || matches!(t.coluna, dados::Coluna::Trabalhando | dados::Coluna::AguardandoVoce)))
+            })
+            .collect();
+        // sort_by_key é estável: dentro do projeto, fica a ordem do quadro.
+        lista.sort_by_key(|t| (t.conversa, ordem(t.projeto_id)));
+        lista.into_iter().map(|t| t.id).collect()
     }
 
     /// Ctrl+Shift+M: segurar para falar. Apertar abre o microfone e soltar
@@ -4197,6 +4252,16 @@ fn avisar_apresentando(perfil: i64, ativo: bool, geometria: Option<[i32; 4]>) {
     });
 }
 
+/// O vizinho de `atual` na lista, `passo` adiante (1) ou atrás (-1), dando a volta.
+fn vizinho(lista: &[i64], atual: i64, passo: isize) -> Option<i64> {
+    let n = lista.len() as isize;
+    if n == 0 {
+        return None;
+    }
+    let i = lista.iter().position(|x| *x == atual).map_or(if passo > 0 { -1 } else { 0 }, |i| i as isize);
+    Some(lista[(i + passo).rem_euclid(n) as usize])
+}
+
 fn main() -> eframe::Result {
     // O núcleo é iniciado antes da janela; se não der, a tela abre e mostra o motivo.
     let problema = canal::garantir_nucleo().err().map(|e| format!("Núcleo: {e}"));
@@ -4261,6 +4326,16 @@ mod testes {
     use super::*;
 
     const PECAS: PecasBarra = PecasBarra { apresentar: 120.0, copiar: 110.0, mais: 48.0, caixa: 220.0, caixa_curta: 160.0 };
+
+    #[test]
+    fn alt_seta_da_a_volta_nos_terminais() {
+        assert_eq!(vizinho(&[4, 7, 9], 7, 1), Some(9));
+        assert_eq!(vizinho(&[4, 7, 9], 9, 1), Some(4));
+        assert_eq!(vizinho(&[4, 7, 9], 4, -1), Some(9));
+        assert_eq!(vizinho(&[4, 7, 9], 1, 1), Some(4));
+        assert_eq!(vizinho(&[4, 7, 9], 1, -1), Some(9));
+        assert_eq!(vizinho(&[], 1, 1), None);
+    }
 
     #[test]
     fn pedido_de_abertura_pela_linha_de_comando() {
