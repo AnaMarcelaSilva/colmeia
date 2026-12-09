@@ -720,6 +720,34 @@ fn tarefa_arquivos_leitura() {
     foto(&mut h, "tarefa-arquivos-leitura");
 }
 
+/// As páginas que os agentes publicam: a lista, o Archify no pé e a
+/// página desenhada no meio (o PNG de verdade, do Chrome).
+#[test]
+fn tarefa_arquivos_paginas() {
+    let (mut aba, lugares) = arvore_de_pastas(false);
+    let mut primeira = true;
+    let mut h = harness(1600.0, 900.0, move |ui| {
+        if std::mem::take(&mut primeira) {
+            let lista = vec![
+                api::Pagina { id: 3, titulo: "Arquitetura da loja-web".into(), bytes: 18_400, criado_em: "2026-12-09T13:10:00Z".into(), anexo_id: 0 },
+                api::Pagina { id: 2, titulo: "Fluxo do cupom, passo a passo".into(), bytes: 9_800, criado_em: "2026-12-08T17:42:00Z".into(), anexo_id: 41 },
+                api::Pagina {
+                    id: 1,
+                    titulo: "Comparação: Redis ou cache em memória".into(),
+                    bytes: 12_100,
+                    criado_em: "2026-12-05T11:03:00Z".into(),
+                    anexo_id: 0,
+                },
+            ];
+            let paginas = crate::paginas::Paginas::de_teste(ui.ctx(), 7, lista, include_bytes!("../tests/dados/pagina-arquitetura.png"));
+            aba.com_paginas_de_teste(paginas);
+        }
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
+        aba.mostrar(ui, ui.max_rect().shrink(20.0), &lugares, Some("IntelliJ"));
+    });
+    foto(&mut h, "tarefa-arquivos-paginas");
+}
+
 #[test]
 fn tarefa_arquivos_dentro_da_pasta() {
     let (mut aba, lugares) = arvore_de_pastas(true);

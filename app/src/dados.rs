@@ -465,6 +465,9 @@ pub enum Evento {
         #[serde(default)]
         desde: String,
     },
+    /// Um agente publicou (ou a tela removeu) uma página da tarefa.
+    #[serde(rename = "pagina.mudou")]
+    PaginaMudou { seq: u64, tarefa_id: i64 },
     #[serde(rename = "anexo.adicionado")]
     AnexoAdicionado {
         seq: u64,
@@ -750,6 +753,7 @@ impl Evento {
             | Evento::AgenteUso { seq, .. }
             | Evento::TarefaFrase { seq, .. }
             | Evento::AnexoAdicionado { seq, .. }
+            | Evento::PaginaMudou { seq, .. }
             | Evento::AnexoRemovido { seq, .. }
             | Evento::NotaAtualizada { seq, .. }
             | Evento::DailyFora { seq, .. }
@@ -875,6 +879,7 @@ impl Modelo {
             Evento::Ola { .. }
             | Evento::Desconhecido
             | Evento::AnexoAdicionado { .. }
+            | Evento::PaginaMudou { .. }
             | Evento::AnexoRemovido { .. }
             | Evento::NotaAtualizada { .. }
             | Evento::DailyFora { .. }

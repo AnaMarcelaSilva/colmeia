@@ -355,11 +355,35 @@ func LerParaAnexo(pasta, caminho string) ([]byte, string, error) {
 
 // Erro diz se o erro é um dos daqui, com mensagem para mostrar.
 func Erro(err error) bool {
-	for _, e := range []error{ErrForaDaPasta, ErrIgnorada, ErrSemPasta, ErrSemPermissao, ErrNaoArquivo, ErrNaoImagem, ErrNaoExiste,
+	for _, e := range []error{ErrGrandeDemais, ErrForaDaPasta, ErrIgnorada, ErrSemPasta, ErrSemPermissao, ErrNaoArquivo, ErrNaoImagem, ErrNaoExiste,
 		anexos.ErrGrande, anexos.ErrDimensoes} {
 		if errors.Is(err, e) {
 			return true
 		}
 	}
 	return false
+}
+
+// ErrGrandeDemais: o arquivo passou do limite de quem pediu.
+var ErrGrandeDemais = errors.New("o arquivo é grande demais")
+
+// LerInteiro lê um arquivo da pasta (com as mesmas travas da prévia) até
+// `maximo` bytes; maior que isso é ErrGrandeDemais.
+func LerInteiro(pasta, caminho string, maximo int64) ([]byte, error) {
+	f, _, info, err := abrirArquivo(pasta, caminho)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if info.Size() > maximo {
+		return nil, ErrGrandeDemais
+	}
+	bruto, err := io.ReadAll(io.LimitReader(f, maximo+1))
+	if err != nil {
+		return nil, traduzir(err, ErrNaoExiste)
+	}
+	if int64(len(bruto)) > maximo {
+		return nil, ErrGrandeDemais
+	}
+	return bruto, nil
 }

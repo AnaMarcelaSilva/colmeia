@@ -75,6 +75,8 @@ type Servidor struct {
 	// Diagramas desenha os diagramas da leitura (sobe no primeiro pedido).
 	Diagramas *diagrama.Desenho
 	muDesenho sync.Mutex
+	// paginasDesenhadas: as últimas imagens das páginas publicadas.
+	paginasDesenhadas cacheDePaginas
 	// Bancos de dados das conexões do perfil (pools e execuções), o chaveiro
 	// onde ficam as senhas e o prazo para você aprovar um pedido do agente.
 	Bancos         *bancos.Gerente

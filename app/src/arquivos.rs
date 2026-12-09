@@ -21,6 +21,7 @@ use eframe::egui::{self, Align2, CornerRadius, FontId, Id, Key, Modifiers, Rect,
 
 use crate::api;
 use crate::gaveta::{self, PedidoGaveta, cor_da_mudanca};
+use crate::paginas::Paginas;
 use crate::registro::{self, em_segundo_plano, texto_cortado};
 use crate::tema::{self, cores, forte};
 
@@ -65,6 +66,9 @@ pub struct Lugar {
 
 pub struct AbaArquivos {
     origem: api::Origem,
+    /// As páginas HTML que os agentes publicaram (só na aba da tarefa).
+    paginas: Option<Paginas>,
+    ver_paginas: bool,
     arvore: gaveta::Arvore,
     /// A busca é uma só: pelo nome ou, com `modo_codigo`, no código.
     modo_codigo: bool,
@@ -100,8 +104,14 @@ pub struct AbaArquivos {
 
 impl AbaArquivos {
     pub fn nova(ctx: &egui::Context, origem: api::Origem) -> AbaArquivos {
+        let paginas = match origem {
+            api::Origem::Tarefa(id) => Some(Paginas::nova(ctx, id)),
+            api::Origem::Projeto(_) => None,
+        };
         let mut a = AbaArquivos {
             origem,
+            paginas,
+            ver_paginas: false,
             arvore: gaveta::Arvore::nova(ctx, origem),
             modo_codigo: false,
             abriu_leia_me: false,
@@ -136,6 +146,8 @@ impl AbaArquivos {
     pub fn de_teste(origem: api::Origem, raiz: api::ListaArquivos, mudancas: api::Mudancas) -> AbaArquivos {
         AbaArquivos {
             origem,
+            paginas: None,
+            ver_paginas: false,
             arvore: gaveta::Arvore::de_teste(origem, raiz),
             modo_codigo: false,
             abriu_leia_me: true,
@@ -159,6 +171,20 @@ impl AbaArquivos {
             recentes: Vec::new(),
             ultimo_aberto: None,
             canal: mpsc::channel(),
+        }
+    }
+
+    /// Com as páginas prontas e o segmento Páginas aberto, para as fotos.
+    #[cfg(test)]
+    pub fn com_paginas_de_teste(&mut self, paginas: Paginas) {
+        self.paginas = Some(paginas);
+        self.ver_paginas = true;
+    }
+
+    /// Um agente publicou ou a tela removeu uma página: a lista vem de novo.
+    pub fn paginas_mudaram(&mut self, ctx: &egui::Context) {
+        if let Some(p) = &mut self.paginas {
+            p.pedir_lista(ctx);
         }
     }
 
@@ -435,14 +461,34 @@ impl AbaArquivos {
         // Só com git há o que mudou; sem, a árvore vai direto.
         let n = self.quantas_mudaram().unwrap_or(0);
         let com_git = !matches!(&self.mudancas, Estado::Erro(_)) && (n > 0 || self.so_mudou);
+        if !com_git {
+            self.so_mudou = false;
+        }
+        // Pasta, Mudou (com git) e Páginas (na tarefa): o segmento só com mais de um.
+        let rotulo_mudou = format!("Mudou {n}");
+        let rotulo_paginas = match self.paginas.as_ref().map(Paginas::quantas) {
+            Some(0) | None => "Páginas".to_string(),
+            Some(k) => format!("Páginas {k}"),
+        };
+        let mut opcoes: Vec<&str> = vec!["Pasta"];
         if com_git {
-            let rotulo_mudou = format!("Mudou {n}");
-            if let Some(i) = tema::segmentado_com_largura(ui, &["Pasta", &rotulo_mudou], usize::from(self.so_mudou), Some(ui.available_width())) {
-                self.so_mudou = i == 1;
+            opcoes.push(&rotulo_mudou);
+        }
+        if self.paginas.is_some() {
+            opcoes.push(&rotulo_paginas);
+        }
+        if opcoes.len() > 1 {
+            let atual = if self.ver_paginas { opcoes.len() - 1 } else { usize::from(self.so_mudou) };
+            if let Some(i) = tema::segmentado_com_largura(ui, &opcoes, atual, Some(ui.available_width())) {
+                self.ver_paginas = self.paginas.is_some() && i == opcoes.len() - 1;
+                self.so_mudou = com_git && i == 1;
             }
             ui.add_space(6.0);
-        } else {
-            self.so_mudou = false;
+        }
+        if self.ver_paginas
+            && let Some(p) = &mut self.paginas
+        {
+            return p.lista(ui).or(pedido);
         }
         if self.so_mudou {
             return self.lista_mudancas(ui).or(pedido);
@@ -947,6 +993,12 @@ impl AbaArquivos {
     fn coluna_meio(&mut self, ui: &mut egui::Ui, editor: Option<&str>) -> Option<PedidoGaveta> {
         let p = cores();
         let ctx = ui.ctx().clone();
+        if self.ver_paginas
+            && let Some(pg) = &mut self.paginas
+        {
+            pg.meio(ui);
+            return None;
+        }
         let Some(caminho) = self.arvore.aberto().map(str::to_string) else {
             self.comeco(ui);
             return None;

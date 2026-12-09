@@ -31,6 +31,7 @@ mod lateral;
 mod leitura;
 mod lousa;
 mod mascara;
+mod paginas;
 mod pedido;
 mod quadro;
 mod registro;
@@ -841,6 +842,11 @@ impl Colmeia {
                     }
                     if let dados::Evento::NotaAtualizada { tarefa_id, agente_id, .. } = &e {
                         self.nota_mudou(*tarefa_id, *agente_id, ctx);
+                    }
+                    if let dados::Evento::PaginaMudou { tarefa_id, .. } = &e
+                        && let Some(a) = self.abas_arquivos.get_mut(tarefa_id)
+                    {
+                        a.paginas_mudaram(ctx);
                     }
                     // Nota e anexos que a própria apresentação mudou não são novidade;
                     // os que vieram de fora (outra tela, a API) são.

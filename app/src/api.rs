@@ -2149,6 +2149,53 @@ pub fn desenhar_diagrama(lingua: &str, texto: &str, tema: &str, largura: u32) ->
     }
 }
 
+/// Uma página HTML que um agente publicou na tarefa.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Pagina {
+    pub id: i64,
+    pub titulo: String,
+    #[serde(default)]
+    pub bytes: usize,
+    #[serde(default)]
+    pub criado_em: String,
+    /// A imagem dela que foi para a daily (0: ainda não foi).
+    #[serde(default)]
+    pub anexo_id: i64,
+}
+
+pub fn paginas(tarefa: i64) -> Result<Vec<Pagina>, String> {
+    chamar("GET", &format!("/v1/tarefas/{tarefa}/paginas"), None)
+}
+
+/// O PNG da página na `largura` (pixels da tela) e na `escala` da tela.
+pub fn imagem_da_pagina(id: i64, largura: u32, escala: f32) -> Result<Vec<u8>, String> {
+    match canal::pedir_bytes("GET", &format!("/v1/paginas/{id}/imagem?largura={largura}&escala={escala:.2}"), "application/json", &[])? {
+        (200, corpo) => Ok(corpo),
+        (status, corpo) => Err(serde_json::from_slice::<Erro>(&corpo).map(|e| e.erro).unwrap_or_else(|_| erro_sem_corpo(status))),
+    }
+}
+
+/// O HTML da página (para abrir no navegador).
+pub fn html_da_pagina(id: i64) -> Result<Vec<u8>, String> {
+    match canal::pedir_bytes("GET", &format!("/v1/paginas/{id}/html"), "application/json", &[])? {
+        (200, corpo) => Ok(corpo),
+        (status, corpo) => Err(serde_json::from_slice::<Erro>(&corpo).map(|e| e.erro).unwrap_or_else(|_| erro_sem_corpo(status))),
+    }
+}
+
+/// Leva a página para a daily (vira um anexo-imagem da tarefa). Devolve o anexo.
+pub fn pagina_para_daily(id: i64) -> Result<i64, String> {
+    #[derive(Deserialize)]
+    struct R {
+        anexo: i64,
+    }
+    chamar_ate::<R>("POST", &format!("/v1/paginas/{id}/daily"), None, std::time::Duration::from_secs(60)).map(|r| r.anexo)
+}
+
+pub fn remover_pagina(id: i64) -> Result<(), String> {
+    chamar::<Ok>("DELETE", &format!("/v1/paginas/{id}"), None).map(|_| ())
+}
+
 /// O PNG de um anexo.
 pub fn ler_anexo(id: i64) -> Result<Vec<u8>, String> {
     match canal::pedir_bytes("GET", &format!("/v1/anexos/{id}"), "application/json", &[])? {

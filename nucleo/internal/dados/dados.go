@@ -104,6 +104,9 @@ CREATE TABLE IF NOT EXISTS eventos (
 	hash TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS anexos (` + colunasAnexos + `);
+-- Páginas HTML que os agentes publicam na tarefa (o HTML fica fora do banco).
+CREATE TABLE IF NOT EXISTS paginas (` + colunasPaginas + `);
+CREATE INDEX IF NOT EXISTS paginas_por_tarefa ON paginas (tarefa_id, removida);
 -- Histórico do que você mandou a cada agente (seta para cima na caixa de
 -- mensagem). Fica fora dos eventos: um segredo colado por engano pode ser
 -- apagado (decisão 0006).

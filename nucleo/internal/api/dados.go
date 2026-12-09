@@ -50,6 +50,7 @@ func (s *Servidor) rotasDados(mux *http.ServeMux) {
 	s.rotasPedidos(mux)
 	s.rotasNavegador(mux)
 	s.rotasDiagramas(mux)
+	s.rotasPaginas(mux)
 	s.rotasArquivos(mux)
 	s.rotasCodigo(mux)
 	s.rotasGithub(mux)
