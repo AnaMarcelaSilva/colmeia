@@ -663,6 +663,53 @@ fn tarefa_arquivos_arvore() {
     foto(&mut h, "tarefa-arquivos-arvore");
 }
 
+const DOC_DE_EXEMPLO: &str = "# Fluxo do cupom de desconto
+
+O cupom entra no carrinho, a loja confere se ele vale e o total já sai com o desconto. Quem decide é o `servico-de-cupom`; a tela só mostra o que ele responde.
+
+> O desconto nunca passa do valor dos produtos: o frete fica de fora.
+
+## Como o pedido anda
+
+```mermaid
+flowchart LR
+  A[Cliente digita] --> B[Carrinho pede]
+  B --> C{Vale?}
+  C -- sim --> D[Total com desconto]
+  C -- não --> E[Mostra o motivo]
+```
+
+## Regras
+
+- Um cupom por pedido; trocar tira o anterior sem aviso.
+- Cupons vencidos aparecem com o motivo, não somem.
+- [x] Percentual e valor fixo
+- [ ] Cupom só para a primeira compra
+
+| Cupom | Desconto | Vence |
+|---|:---:|---:|
+| BEMVINDO | 10% | 31/12 |
+| FRETE | R$ 15 | 15/01 |
+
+---
+
+## Dúvidas
+
+1. O cupom vale para a loja física?
+2. Quem cadastra os cupons novos?
+";
+
+#[test]
+fn tarefa_arquivos_leitura() {
+    let (mut aba, lugares) = arvore_de_pastas(false);
+    aba.arvore_de_teste().previa_de_teste("docs/fluxo-do-cupom.md", DOC_DE_EXEMPLO);
+    let mut h = harness(1600.0, 900.0, move |ui| {
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
+        aba.mostrar(ui, ui.max_rect().shrink(20.0), &lugares, Some("IntelliJ"));
+    });
+    foto(&mut h, "tarefa-arquivos-leitura");
+}
+
 #[test]
 fn tarefa_arquivos_dentro_da_pasta() {
     let (mut aba, lugares) = arvore_de_pastas(true);

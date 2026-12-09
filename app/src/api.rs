@@ -33,6 +33,9 @@ pub struct Perfil {
     /// O microfone na caixa de mensagem das tarefas (desligado por padrão).
     #[serde(default)]
     pub ditado: bool,
+    /// Como a aba Arquivos mostra o texto lido: "tema;letra;largura" (vazio é o padrão).
+    #[serde(default)]
+    pub leitura: String,
     /// Os comandos falados à abelha, cada item ligado à parte.
     #[serde(flatten)]
     pub voz: OpcoesVoz,
@@ -1249,6 +1252,10 @@ pub fn definir_mascote(perfil: i64, modelo: &str, nome: &str) -> Result<(), Stri
 
 pub fn definir_abelha_fixa(perfil: i64, ligada: bool) -> Result<(), String> {
     chamar::<Ok>("PATCH", &format!("/v1/perfis/{perfil}"), Some(json!({ "abelha_fixa": ligada }))).map(|_| ())
+}
+
+pub fn definir_leitura(perfil: i64, leitura: &str) -> Result<(), String> {
+    chamar::<Ok>("PATCH", &format!("/v1/perfis/{perfil}"), Some(json!({ "leitura": leitura }))).map(|_| ())
 }
 
 pub fn definir_ditado(perfil: i64, ligado: bool) -> Result<(), String> {

@@ -12,14 +12,12 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Id, Key, Modifiers, Rect, Sense, Stroke, StrokeKind, TextureHandle, pos2, vec2};
 
 use crate::api;
-use crate::lousa::{desenho, markdown};
+use crate::leitura;
 use crate::registro;
 use crate::tema::{self, cores, forte};
 
 const ALTURA_LINHA: f32 = 24.0;
 const ALTURA_LINHA_TEXTO: f32 = 18.0;
-/// Margem do markdown lido dentro da caixa.
-const RECUO_LEITURA: f32 = 28.0;
 
 enum EstadoPasta {
     Carregando,
@@ -41,8 +39,8 @@ struct PreviaAberta {
     rolar: bool,
     /// Markdown formatado em vez do código.
     ler: bool,
-    /// A leitura montada, com a largura e o fundo do tema em que foi feita.
-    lido: Option<(u32, Color32, Arc<desenho::Composicao>)>,
+    /// A leitura montada, com a chave (largura, cores, letra) em que foi feita.
+    lido: Option<leitura::Guardada>,
 }
 
 enum Resposta {
@@ -73,6 +71,8 @@ pub struct InfoPrevia {
     pub linha: Option<usize>,
     pub markdown: bool,
     pub ler: bool,
+    /// É texto (o código e a leitura seguem o tema da leitura).
+    pub texto: bool,
     pub meta: String,
 }
 
@@ -171,6 +171,29 @@ impl Arvore {
         if aberta {
             self.abertas.insert(caminho.to_string());
         }
+    }
+
+    /// Um arquivo de texto já aberto, para as fotos.
+    #[cfg(test)]
+    pub fn previa_de_teste(&mut self, caminho: &str, texto: &str) {
+        let previa = api::Previa {
+            tipo: "texto".into(),
+            caminho_absoluto: format!("/home/voce/projetos/loja-web/{caminho}"),
+            bytes: texto.len() as u64,
+            texto: texto.into(),
+            linhas: texto.lines().count(),
+            ..Default::default()
+        };
+        let linhas = texto.lines().map(str::to_string).collect();
+        self.cursor = Some(caminho.to_string());
+        self.previa = Some(PreviaAberta {
+            caminho: caminho.into(),
+            estado: EstadoPrevia::Pronta { previa, linhas, imagem: None },
+            linha: None,
+            rolar: false,
+            ler: true,
+            lido: None,
+        });
     }
 
     /// Escolhe a linha, como um clique, para as fotos.
@@ -450,7 +473,7 @@ impl Arvore {
             }
             _ => (String::new(), false, String::new(), false),
         };
-        Some(InfoPrevia { absoluto, cortado, linha: a.linha, markdown: texto && markdown_pelo_nome(&a.caminho), ler: a.ler, meta })
+        Some(InfoPrevia { absoluto, cortado, linha: a.linha, markdown: texto && markdown_pelo_nome(&a.caminho), ler: a.ler, texto, meta })
     }
 
     /// Markdown: ler formatado (`true`) ou ver o código.
@@ -627,22 +650,22 @@ impl Arvore {
 
     /// O markdown aberto, formatado na `largura`; refeito só quando ela ou o
     /// tema mudam. None quando não é markdown ou está no código.
-    fn leitura(&mut self, pintor: &egui::Painter, largura: f32) -> Option<Arc<desenho::Composicao>> {
+    fn leitura(&mut self, pintor: &egui::Painter, largura_corpo: f32) -> Option<Arc<leitura::Documento>> {
         let aberta = self.previa.as_mut().filter(|a| a.ler && markdown_pelo_nome(&a.caminho))?;
         let EstadoPrevia::Pronta { previa, .. } = &aberta.estado else { return None };
         if previa.tipo != "texto" {
             return None;
         }
-        let largura = largura.max(80.0);
-        let chave = (largura as u32, cores().fundo);
-        if let Some((l, f, c)) = &aberta.lido
-            && (*l, *f) == chave
+        let largura = leitura::largura_do_texto(largura_corpo);
+        let chave = leitura::chave(largura);
+        if let Some((k, d)) = &aberta.lido
+            && *k == chave
         {
-            return Some(c.clone());
+            return Some(d.clone());
         }
-        let c = Arc::new(desenho::compor_markdown(pintor, &markdown::ler(&previa.texto), desenho::tinta_da_tela(), largura, 1.0));
-        aberta.lido = Some((chave.0, chave.1, c.clone()));
-        Some(c)
+        let d = Arc::new(leitura::montar(pintor, &previa.texto, largura));
+        aberta.lido = Some((chave, d.clone()));
+        Some(d)
     }
 
     fn coluna_previa(&mut self, ui: &mut egui::Ui, corpo: Rect) {
@@ -650,7 +673,7 @@ impl Arvore {
         let ctx = ui.ctx().clone();
         // Rola até a linha pedida uma vez, quando o texto chega.
         let rolar = self.previa.as_mut().is_some_and(|p| matches!(p.estado, EstadoPrevia::Pronta { .. }) && std::mem::take(&mut p.rolar));
-        let lido = self.leitura(ui.painter(), corpo.width() - 2.0 * RECUO_LEITURA);
+        let lido = self.leitura(ui.painter(), corpo.width());
         let Some(aberta) = &self.previa else { return };
         let aberta_linha = aberta.linha;
         let caminho = aberta.caminho.clone();
@@ -665,7 +688,7 @@ impl Arvore {
             }
             EstadoPrevia::Pronta { previa, linhas, imagem } => match previa.tipo.as_str() {
                 "texto" => match &lido {
-                    Some(c) => leitura(ui, corpo, c, previa.cortado, &caminho),
+                    Some(d) => ler(ui, corpo, d, previa.cortado, &caminho),
                     None => texto(ui, corpo, linhas, previa.cortado, &caminho, aberta_linha, rolar),
                 },
                 "imagem" => {
@@ -748,7 +771,7 @@ fn cor_do_tipo(nome: &str) -> Option<Color32> {
 
 /// O ícone de uma linha da árvore: a pasta (aberta ou fechada) ou o
 /// arquivo, desenhado pelo tipo e na cor dele.
-fn icone_da_entrada(pintor: &egui::Painter, c: egui::Pos2, nome: &str, pasta: bool, aberta: bool, apagado: bool) {
+pub fn icone_da_entrada(pintor: &egui::Painter, c: egui::Pos2, nome: &str, pasta: bool, aberta: bool, apagado: bool) {
     let p = cores();
     let mut cor = if pasta { p.suave } else { cor_do_tipo(nome).unwrap_or(p.suave) };
     if apagado {
@@ -868,17 +891,17 @@ fn raio_do_corpo() -> CornerRadius {
     CornerRadius { nw: 0, ne: 0, sw: tema::RAIO_SUPERFICIE - 2, se: tema::RAIO_SUPERFICIE - 2 }
 }
 
-fn leitura(ui: &mut egui::Ui, corpo: Rect, c: &desenho::Composicao, cortado: bool, caminho: &str) {
-    let p = cores();
-    ui.painter().rect_filled(corpo, raio_do_corpo(), p.fundo);
+fn ler(ui: &mut egui::Ui, corpo: Rect, d: &leitura::Documento, cortado: bool, caminho: &str) {
     let faixa_corte = if cortado { 32.0 } else { 0.0 };
-    let area = Rect::from_min_max(corpo.min, corpo.max - vec2(0.0, faixa_corte));
-    let mut filho = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::top_down(egui::Align::Min)));
-    egui::ScrollArea::vertical().id_salt(("previa-ler", caminho)).auto_shrink(false).show(&mut filho, |ui| {
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), c.altura + 2.0 * RECUO_LEITURA), Sense::hover());
-        let origem = r.min.to_vec2() + vec2(RECUO_LEITURA, RECUO_LEITURA);
-        desenho::pintar_pecas(ui.painter(), origem, &c.pecas, p.texto, ui.clip_rect().bottom());
-    });
+    let mut pintar = |ui: &mut egui::Ui, i: usize, rect: Rect| {
+        // Até o desenho chegar, o diagrama aparece como o código dele.
+        let p = leitura::paleta();
+        let dg = &d.diagramas[i];
+        ui.painter().rect_filled(rect, CornerRadius::same(tema::RAIO_CONTROLE), leitura::fundo_do_bloco(p));
+        let g = ui.painter().layout(dg.texto.clone(), FontId::monospace(12.0), p.suave, rect.width() - 28.0);
+        ui.painter().with_clip_rect(rect.shrink(1.0)).galley(rect.min + vec2(14.0, 14.0), g, p.suave);
+    };
+    leitura::mostrar(ui, corpo, d, Id::new(("previa-ler", caminho)), raio_do_corpo(), faixa_corte, &mut pintar);
     if cortado {
         faixa_cortado(ui, corpo, faixa_corte);
     }
@@ -887,14 +910,17 @@ fn leitura(ui: &mut egui::Ui, corpo: Rect, c: &desenho::Composicao, cortado: boo
 /// O texto do arquivo: monoespaçado, com número de linha, sem quebra e só as
 /// linhas visíveis desenhadas.
 fn texto(ui: &mut egui::Ui, corpo: Rect, linhas: &[String], cortado: bool, caminho: &str, alvo: Option<usize>, rolar: bool) {
-    let p = cores();
+    // O código segue o tema e a letra da leitura (o "Aa" do cabeçalho).
+    let p = leitura::paleta();
+    let escala = leitura::letra() / leitura::LETRA_PADRAO as f32;
+    let altura_linha = (ALTURA_LINHA_TEXTO * escala).round();
     // O fundo do editor de borda a borda, como num editor de código.
     ui.painter().rect_filled(corpo, raio_do_corpo(), p.terminal_fundo);
     let faixa_corte = if cortado { 32.0 } else { 0.0 };
     let area = Rect::from_min_max(corpo.min + vec2(0.0, 8.0), corpo.max - vec2(0.0, faixa_corte + 8.0));
     let digitos = linhas.len().max(1).to_string().len() as f32;
-    let calha = digitos * 7.5 + 16.0;
-    let fonte = FontId::monospace(12.5);
+    let calha = digitos * 7.5 * escala + 16.0;
+    let fonte = FontId::monospace(12.5 * escala);
     let mut filho = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::top_down(egui::Align::Min)));
     // Barras sólidas: a horizontal aparece sempre que uma linha passa da
     // largura (as flutuantes só surgiam com o mouse em cima, e parecia que a
@@ -903,11 +929,11 @@ fn texto(ui: &mut egui::Ui, corpo: Rect, linhas: &[String], cortado: bool, camin
     let mut rolagem = egui::ScrollArea::both().id_salt(("previa-texto", caminho)).auto_shrink(false);
     if let Some(n) = alvo.filter(|_| rolar) {
         // A linha achada fica no terço de cima.
-        rolagem = rolagem.vertical_scroll_offset((n.saturating_sub(1) as f32 * ALTURA_LINHA_TEXTO - area.height() / 3.0).max(0.0));
+        rolagem = rolagem.vertical_scroll_offset((n.saturating_sub(1) as f32 * altura_linha - area.height() / 3.0).max(0.0));
     }
-    tema::linhas_coladas(&mut filho, rolagem, ALTURA_LINHA_TEXTO, linhas.len(), |ui, faixa| {
+    tema::linhas_coladas(&mut filho, rolagem, altura_linha, linhas.len(), |ui, faixa| {
         for n in faixa {
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width().max(calha + 8.0), ALTURA_LINHA_TEXTO), Sense::hover());
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width().max(calha + 8.0), altura_linha), Sense::hover());
             if alvo == Some(n + 1) {
                 ui.painter().rect_filled(r, CornerRadius::ZERO, p.alerta.gamma_multiply(0.16));
             }

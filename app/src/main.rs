@@ -28,6 +28,7 @@ mod fotos;
 mod gaveta;
 mod icones;
 mod lateral;
+mod leitura;
 mod lousa;
 mod mascara;
 mod pedido;
@@ -565,6 +566,7 @@ impl Colmeia {
             mascote_nome: api::NOME_DA_ABELHA.into(),
             abelha_fixa: false,
             ditado: false,
+            leitura: String::new(),
             voz: api::OpcoesVoz::default(),
         });
         app.modelo.projetos = dados::projetos_demo();
@@ -630,6 +632,7 @@ impl Colmeia {
         }
         self.tema = tema::Escolha::da_chave(&perfil.tema);
         self.tema.aplicar(ctx);
+        leitura::carregar(perfil.id, &perfil.leitura);
         self.perfis = api::perfis().unwrap_or_default();
         self.filtro = None;
         self.tela = Tela::Quadro;

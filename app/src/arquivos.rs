@@ -965,7 +965,6 @@ impl AbaArquivos {
             ui.new_child(egui::UiBuilder::new().id_salt(("aba-arquivo", self.origem)).max_rect(faixa).layout(egui::Layout::left_to_right(egui::Align::Center)));
         barra.spacing_mut().item_spacing.x = 6.0;
         let nome = caminho.rsplit('/').next().unwrap_or(&caminho).to_string();
-        let icone = gaveta::icone_do_arquivo(&nome);
         let g = barra.painter().layout_no_wrap(nome.clone(), FontId::proportional(13.0), p.texto);
         let largura_aba = (g.size().x + 30.0 + 24.0).min(faixa.width() * 0.6);
         let (aba, r) = barra.allocate_exact_size(vec2(largura_aba, 30.0), Sense::hover());
@@ -977,7 +976,7 @@ impl AbaArquivos {
             StrokeKind::Inside,
         );
         barra.painter().rect_filled(Rect::from_min_size(aba.min + vec2(1.0, 0.0), vec2(aba.width() - 2.0, 2.0)), CornerRadius::ZERO, p.destaque);
-        tema::desenhar_icone(barra.painter(), pos2(aba.left() + 14.0, aba.center().y), icone, p.suave);
+        gaveta::icone_da_entrada(barra.painter(), pos2(aba.left() + 14.0, aba.center().y), &nome, false, false, false);
         texto_cortado(barra.painter(), pos2(aba.left() + 26.0, aba.center().y), &nome, FontId::proportional(13.0), p.texto, aba.width() - 26.0 - 24.0);
         let x = Rect::from_center_size(pos2(aba.right() - 13.0, aba.center().y), vec2(20.0, 20.0));
         let fechar =
@@ -1024,6 +1023,9 @@ impl AbaArquivos {
                 if tema::chip_alternar(ui, rotulo, self.ver_diff).on_hover_text("O diff contra a branch base").clicked() {
                     trocar_diff = Some(!self.ver_diff);
                 }
+            }
+            if info.texto && !self.ver_diff {
+                crate::leitura::botao_tema(ui);
             }
             if info.markdown
                 && !self.ver_diff
