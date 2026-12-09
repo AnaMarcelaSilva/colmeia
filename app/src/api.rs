@@ -2139,6 +2139,16 @@ pub fn imagem_do_arquivo(origem: Origem, caminho: &str) -> Result<Vec<u8>, Strin
     }
 }
 
+/// O PNG de um diagrama (mermaid, plantuml ou drawio), desenhado pelo
+/// núcleo no `tema` ("escuro" ou "claro"). O PNG vem em dobro.
+pub fn desenhar_diagrama(lingua: &str, texto: &str, tema: &str, largura: u32) -> Result<Vec<u8>, String> {
+    let corpo = serde_json::to_vec(&json!({ "lingua": lingua, "texto": texto, "tema": tema, "largura": largura })).map_err(|e| e.to_string())?;
+    match canal::pedir_bytes("POST", "/v1/diagramas", "application/json", &corpo)? {
+        (200, corpo) => Ok(corpo),
+        (status, corpo) => Err(serde_json::from_slice::<Erro>(&corpo).map(|e| e.erro).unwrap_or_else(|_| erro_sem_corpo(status))),
+    }
+}
+
 /// O PNG de um anexo.
 pub fn ler_anexo(id: i64) -> Result<Vec<u8>, String> {
     match canal::pedir_bytes("GET", &format!("/v1/anexos/{id}"), "application/json", &[])? {

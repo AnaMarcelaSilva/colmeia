@@ -188,6 +188,11 @@ func (s *Servidor) Encerrar() {
 	s.frases.encerrar()
 	s.montagens.encerrar()
 	s.encerrarRotinas()
+	s.muDesenho.Lock()
+	if s.Diagramas != nil {
+		s.Diagramas.Desenhista.Fechar()
+	}
+	s.muDesenho.Unlock()
 }
 
 func (s *Servidor) guardarContexto(c dados.ContextoAgente) {

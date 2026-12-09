@@ -22,6 +22,7 @@ import (
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/chaveiro"
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/dados"
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/demo"
+	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/diagrama"
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/navegador"
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/terminal"
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/voz"
@@ -71,6 +72,9 @@ type Servidor struct {
 	Executavel string
 	// Navegadores: um Chrome controlado por perfil, aberto sob pedido.
 	Navegadores *navegador.Gerente
+	// Diagramas desenha os diagramas da leitura (sobe no primeiro pedido).
+	Diagramas *diagrama.Desenho
+	muDesenho sync.Mutex
 	// Bancos de dados das conexões do perfil (pools e execuções), o chaveiro
 	// onde ficam as senhas e o prazo para você aprovar um pedido do agente.
 	Bancos         *bancos.Gerente

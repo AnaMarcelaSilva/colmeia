@@ -187,8 +187,20 @@ pub fn largura_do_texto(largura: f32) -> f32 {
     ideal.min(area - 2.0 * MARGEM).max(120.0)
 }
 
+/// O tamanho (em pixels da página) de um diagrama já desenhado, se houver.
+pub type TamanhoDiagrama<'a> = dyn Fn(&str, &str) -> Option<egui::Vec2> + 'a;
+
+/// A altura da caixa do diagrama na coluna: a da imagem (que não cresce
+/// além do tamanho dela) ou, antes de chegar, a de espera.
+fn altura_do_diagrama(tamanho: Option<egui::Vec2>, largura: f32) -> f32 {
+    match tamanho {
+        Some(t) if t.x > 0.0 => t.y * (largura / t.x).min(1.0),
+        _ => ALTURA_DIAGRAMA,
+    }
+}
+
 /// Monta os blocos na `largura`, com a letra `l` e as cores `p`.
-pub fn compor(pintor: &egui::Painter, blocos: &[Bloco], p: &Paleta, largura: f32, l: f32) -> Documento {
+pub fn compor(pintor: &egui::Painter, blocos: &[Bloco], p: &Paleta, largura: f32, l: f32, tamanho: &TamanhoDiagrama) -> Documento {
     let t = tinta(p);
     let mut d = Documento::default();
     let mut y = 0.0;
@@ -301,7 +313,7 @@ pub fn compor(pintor: &egui::Painter, blocos: &[Bloco], p: &Paleta, largura: f32
                 if matches!(anterior, Some(Bloco::Item { .. })) {
                     y += l * 0.4;
                 }
-                let rect = Rect::from_min_size(pos2(0.0, y), vec2(largura, ALTURA_DIAGRAMA));
+                let rect = Rect::from_min_size(pos2(0.0, y), vec2(largura, altura_do_diagrama(tamanho(lingua, texto), largura)));
                 d.diagramas.push(LugarDiagrama { rect, lingua: lingua.clone(), texto: texto.clone() });
                 y += rect.height() + l * 1.0;
             }
@@ -340,8 +352,37 @@ fn palavras(trechos: &[markdown::Trecho]) -> usize {
 }
 
 /// Lê o markdown do texto e monta o documento.
-pub fn montar(pintor: &egui::Painter, texto: &str, largura: f32) -> Documento {
-    compor(pintor, &markdown::ler_documento(texto), paleta(), largura, letra())
+pub fn montar(pintor: &egui::Painter, texto: &str, largura: f32, tamanho: &TamanhoDiagrama) -> Documento {
+    compor(pintor, &markdown::ler_documento(texto), paleta(), largura, letra(), tamanho)
+}
+
+/// Um arquivo que é só um diagrama (.mmd, .puml, .drawio): o documento com ele.
+pub fn montar_diagrama(lingua: &str, texto: &str, largura: f32, tamanho: &TamanhoDiagrama) -> Documento {
+    let altura = altura_do_diagrama(tamanho(lingua, texto), largura);
+    Documento {
+        pecas: Vec::new(),
+        altura,
+        titulos: Vec::new(),
+        diagramas: vec![LugarDiagrama { rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(largura, altura)), lingua: lingua.into(), texto: texto.into() }],
+        palavras: 0,
+    }
+}
+
+/// O tema em que os diagramas são desenhados: o claro quando a leitura é clara.
+pub fn tema_dos_diagramas() -> &'static str {
+    let f = paleta().fundo;
+    if (f.r() as u32 + f.g() as u32 + f.b() as u32) > 3 * 128 { "claro" } else { "escuro" }
+}
+
+/// A língua do diagrama pela extensão do arquivo ("" quando não é).
+pub fn diagrama_pelo_nome(caminho: &str) -> &'static str {
+    let ext = caminho.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "mmd" | "mermaid" => "mermaid",
+        "puml" | "plantuml" | "pu" => "plantuml",
+        "drawio" | "dio" => "drawio",
+        _ => "",
+    }
 }
 
 /// O que a leitura precisa de quem a mostra: pintar os diagramas no lugar deles.
@@ -532,13 +573,14 @@ pub fn botao_tema(ui: &mut egui::Ui) -> bool {
 }
 
 /// A chave do cache da leitura: muda quando a largura, as cores ou a letra mudam.
-pub fn chave(largura: f32) -> (u32, Color32, u8, bool) {
+/// `diagramas`: quantos diagramas já chegaram (a altura deles muda a composição).
+pub fn chave(largura: f32, diagramas: u64) -> (u32, Color32, u8, bool, u64) {
     let pref = preferencia();
-    (largura as u32, paleta().fundo, pref.letra, pref.larga)
+    (largura as u32, paleta().fundo, pref.letra, pref.larga, diagramas)
 }
 
 /// Uma composição pronta, guardada junto da chave em que foi feita.
-pub type Guardada = ((u32, Color32, u8, bool), Arc<Documento>);
+pub type Guardada = ((u32, Color32, u8, bool, u64), Arc<Documento>);
 
 #[cfg(test)]
 mod testes {
@@ -562,7 +604,7 @@ mod testes {
         let mut saida = ctx.run_ui(egui::RawInput::default(), |ui| {
             let pintor = ui.painter();
             let blocos = markdown::ler_documento("# Fluxo\nUm dois três.\n## Regras\n- quatro cinco\n```mermaid\nflowchart LR\n```");
-            doc = Some(compor(pintor, &blocos, &tema::ESCURO, 600.0, 16.0));
+            doc = Some(compor(pintor, &blocos, &tema::ESCURO, 600.0, 16.0, &|_, _| None));
         });
         saida.textures_delta.clear();
         let doc = doc.unwrap();

@@ -43,7 +43,24 @@ struct PreviaAberta {
     lido: Option<leitura::Guardada>,
 }
 
+/// Um diagrama da leitura: desenhando no núcleo, pronto (a textura e o
+/// tamanho em pixels da página) ou com o erro de quem desenhou.
+enum EstadoDiagrama {
+    Carregando,
+    Pronto { textura: TextureHandle, tamanho: egui::Vec2 },
+    Erro(String),
+}
+
+/// A chave de um diagrama: a língua, o texto e o tema em que foi desenhado.
+fn chave_diagrama(lingua: &str, texto: &str, tema: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (lingua, texto, tema).hash(&mut h);
+    h.finish()
+}
+
 enum Resposta {
+    Diagrama(u64, Result<egui::ColorImage, String>),
     Lista(String, Result<api::ListaArquivos, String>),
     Previa(String, Result<api::Previa, String>),
     Imagem(String, Result<egui::ColorImage, String>),
@@ -103,6 +120,12 @@ pub struct Arvore {
     ler_markdown: bool,
     /// Pedir o teclado para a gaveta (uma vez só).
     pub focar: bool,
+    /// Os diagramas desenhados (ou desenhando), de todos os arquivos lidos.
+    diagramas: HashMap<u64, EstadoDiagrama>,
+    /// Quantos já chegaram: a leitura se refaz com a altura deles.
+    diagramas_chegados: u64,
+    /// O diagrama ampliado (clique nele), por cima da leitura.
+    ampliado: Option<u64>,
     canal: (Sender<Resposta>, Receiver<Resposta>),
 }
 
@@ -136,6 +159,9 @@ impl Arvore {
             cursor: None,
             vista: String::new(),
             historico: Vec::new(),
+            diagramas: HashMap::new(),
+            diagramas_chegados: 0,
+            ampliado: None,
             previa: None,
             ler_markdown: true,
             focar: true,
@@ -155,6 +181,9 @@ impl Arvore {
             cursor: None,
             vista: String::new(),
             historico: Vec::new(),
+            diagramas: HashMap::new(),
+            diagramas_chegados: 0,
+            ampliado: None,
             previa: None,
             ler_markdown: true,
             focar: false,
@@ -194,6 +223,16 @@ impl Arvore {
             ler: true,
             lido: None,
         });
+    }
+
+    /// Um diagrama já desenhado (o PNG do núcleo), para as fotos.
+    #[cfg(test)]
+    pub fn diagrama_de_teste(&mut self, ctx: &egui::Context, lingua: &str, texto: &str, png: &[u8]) {
+        let img = registro::decodificar(png, None).unwrap();
+        let tamanho = vec2(img.size[0] as f32, img.size[1] as f32) / 2.0;
+        let textura = ctx.load_texture("diagrama-de-teste", img, egui::TextureOptions::LINEAR);
+        self.diagramas.insert(chave_diagrama(lingua, texto, leitura::tema_dos_diagramas()), EstadoDiagrama::Pronto { textura, tamanho });
+        self.diagramas_chegados += 1;
     }
 
     /// Escolhe a linha, como um clique, para as fotos.
@@ -295,6 +334,17 @@ impl Arvore {
     fn receber(&mut self, ctx: &egui::Context) {
         while let Ok(r) = self.canal.1.try_recv() {
             match r {
+                Resposta::Diagrama(chave, r) => {
+                    let estado = match r {
+                        Ok(img) => {
+                            let tamanho = vec2(img.size[0] as f32, img.size[1] as f32) / 2.0;
+                            EstadoDiagrama::Pronto { textura: ctx.load_texture(format!("diagrama-{chave}"), img, egui::TextureOptions::LINEAR), tamanho }
+                        }
+                        Err(e) => EstadoDiagrama::Erro(e),
+                    };
+                    self.diagramas.insert(chave, estado);
+                    self.diagramas_chegados += 1;
+                }
                 Resposta::Lista(caminho, r) => {
                     let estado = match r {
                         Ok(l) => EstadoPasta::Pronta(l),
@@ -651,19 +701,45 @@ impl Arvore {
     /// O markdown aberto, formatado na `largura`; refeito só quando ela ou o
     /// tema mudam. None quando não é markdown ou está no código.
     fn leitura(&mut self, pintor: &egui::Painter, largura_corpo: f32) -> Option<Arc<leitura::Documento>> {
-        let aberta = self.previa.as_mut().filter(|a| a.ler && markdown_pelo_nome(&a.caminho))?;
+        let tema = leitura::tema_dos_diagramas();
+        let Arvore { previa, diagramas, diagramas_chegados, canal, .. } = self;
+        let aberta = previa.as_mut().filter(|a| a.ler && markdown_pelo_nome(&a.caminho))?;
         let EstadoPrevia::Pronta { previa, .. } = &aberta.estado else { return None };
         if previa.tipo != "texto" {
             return None;
         }
         let largura = leitura::largura_do_texto(largura_corpo);
-        let chave = leitura::chave(largura);
+        let chave = leitura::chave(largura, *diagramas_chegados);
         if let Some((k, d)) = &aberta.lido
             && *k == chave
         {
             return Some(d.clone());
         }
-        let d = Arc::new(leitura::montar(pintor, &previa.texto, largura));
+        let tamanho = |lingua: &str, texto: &str| match diagramas.get(&chave_diagrama(lingua, texto, tema)) {
+            Some(EstadoDiagrama::Pronto { tamanho, .. }) => Some(*tamanho),
+            Some(EstadoDiagrama::Erro(_)) => Some(vec2(largura, 120.0)),
+            _ => None,
+        };
+        let lingua = leitura::diagrama_pelo_nome(&aberta.caminho);
+        let d = Arc::new(if lingua.is_empty() {
+            leitura::montar(pintor, &previa.texto, largura, &tamanho)
+        } else {
+            leitura::montar_diagrama(lingua, &previa.texto, largura, &tamanho)
+        });
+        // Os diagramas que ainda não foram pedidos: o núcleo desenha, um por vez na thread.
+        for dg in &d.diagramas {
+            let k = chave_diagrama(&dg.lingua, &dg.texto, tema);
+            if diagramas.contains_key(&k) {
+                continue;
+            }
+            diagramas.insert(k, EstadoDiagrama::Carregando);
+            let (lingua, texto, ctx) = (dg.lingua.clone(), dg.texto.clone(), pintor.ctx().clone());
+            let largura_pedida = largura as u32;
+            registro::em_segundo_plano(&canal.0, &ctx, move || {
+                let img = api::desenhar_diagrama(&lingua, &texto, tema, largura_pedida).and_then(|png| registro::decodificar(&png, None));
+                Resposta::Diagrama(k, img)
+            });
+        }
         aberta.lido = Some((chave, d.clone()));
         Some(d)
     }
@@ -678,6 +754,7 @@ impl Arvore {
         let aberta_linha = aberta.linha;
         let caminho = aberta.caminho.clone();
         let mut mostrar_mesmo_assim = false;
+        let mut ampliar = None;
         match &aberta.estado {
             EstadoPrevia::Carregando => tema::esqueleto(ui.painter(), corpo.shrink(12.0), tema::RAIO_CONTROLE),
             EstadoPrevia::Erro(e) => {
@@ -688,7 +765,11 @@ impl Arvore {
             }
             EstadoPrevia::Pronta { previa, linhas, imagem } => match previa.tipo.as_str() {
                 "texto" => match &lido {
-                    Some(d) => ler(ui, corpo, d, previa.cortado, &caminho),
+                    Some(d) => {
+                        if let Some(k) = ler(ui, corpo, d, previa.cortado, &caminho, &self.diagramas) {
+                            ampliar = Some(k);
+                        }
+                    }
                     None => texto(ui, corpo, linhas, previa.cortado, &caminho, aberta_linha, rolar),
                 },
                 "imagem" => {
@@ -735,6 +816,34 @@ impl Arvore {
         }
         if mostrar_mesmo_assim {
             self.abrir_previa(&ctx, &caminho, true);
+        }
+        if ampliar.is_some() {
+            self.ampliado = ampliar;
+        }
+        self.diagrama_ampliado(&ctx);
+    }
+
+    /// O diagrama ampliado, por cima de tudo: do tamanho dele (ou do que
+    /// cabe na janela), com rolagem; Esc ou clicar fora fecha.
+    fn diagrama_ampliado(&mut self, ctx: &egui::Context) {
+        let Some(k) = self.ampliado else { return };
+        let Some(EstadoDiagrama::Pronto { textura, tamanho }) = self.diagramas.get(&k) else {
+            self.ampliado = None;
+            return;
+        };
+        let tela = ctx.content_rect();
+        let maximo = tela.size() - vec2(96.0, 96.0);
+        // No mínimo o tamanho natural; pequeno, ganha um pouco de zoom.
+        let escala = (maximo.x / tamanho.x).min(maximo.y / tamanho.y).clamp(0.5, 1.6);
+        let tamanho = *tamanho * escala;
+        let textura = textura.clone();
+        let modal = egui::Modal::new(Id::new("diagrama-ampliado")).frame(egui::Frame::NONE).show(ctx, |ui| {
+            egui::ScrollArea::both().max_width(maximo.x).max_height(maximo.y).show(ui, |ui| {
+                ui.add(egui::Image::new(&textura).fit_to_exact_size(tamanho).corner_radius(CornerRadius::same(14)));
+            });
+        });
+        if modal.should_close() {
+            self.ampliado = None;
         }
     }
 }
@@ -879,9 +988,10 @@ pub fn icone_da_entrada(pintor: &egui::Painter, c: egui::Pos2, nome: &str, pasta
     }
 }
 
+/// Se o arquivo se lê formatado: markdown ou um diagrama (.mmd, .puml, .drawio).
 fn markdown_pelo_nome(caminho: &str) -> bool {
     let nome = caminho.rsplit('/').next().unwrap_or(caminho).to_ascii_lowercase();
-    nome.ends_with(".md") || nome.ends_with(".markdown")
+    nome.ends_with(".md") || nome.ends_with(".markdown") || !leitura::diagrama_pelo_nome(&nome).is_empty()
 }
 
 /// O markdown lido: títulos, listas, caixas, tabelas e código formatados,
@@ -891,20 +1001,63 @@ fn raio_do_corpo() -> CornerRadius {
     CornerRadius { nw: 0, ne: 0, sw: tema::RAIO_SUPERFICIE - 2, se: tema::RAIO_SUPERFICIE - 2 }
 }
 
-fn ler(ui: &mut egui::Ui, corpo: Rect, d: &leitura::Documento, cortado: bool, caminho: &str) {
+/// O documento lido, com os diagramas no lugar. Devolve o diagrama clicado
+/// (para ampliar).
+fn ler(ui: &mut egui::Ui, corpo: Rect, d: &leitura::Documento, cortado: bool, caminho: &str, diagramas: &HashMap<u64, EstadoDiagrama>) -> Option<u64> {
     let faixa_corte = if cortado { 32.0 } else { 0.0 };
+    let tema = leitura::tema_dos_diagramas();
+    let mut clicado = None;
     let mut pintar = |ui: &mut egui::Ui, i: usize, rect: Rect| {
-        // Até o desenho chegar, o diagrama aparece como o código dele.
         let p = leitura::paleta();
         let dg = &d.diagramas[i];
-        ui.painter().rect_filled(rect, CornerRadius::same(tema::RAIO_CONTROLE), leitura::fundo_do_bloco(p));
-        let g = ui.painter().layout(dg.texto.clone(), FontId::monospace(12.0), p.suave, rect.width() - 28.0);
-        ui.painter().with_clip_rect(rect.shrink(1.0)).galley(rect.min + vec2(14.0, 14.0), g, p.suave);
+        let k = chave_diagrama(&dg.lingua, &dg.texto, tema);
+        let pintor = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect.expand(1.0)));
+        match diagramas.get(&k) {
+            Some(EstadoDiagrama::Pronto { textura, tamanho }) => {
+                let escala = (rect.width() / tamanho.x).min(1.0);
+                let caixa = Rect::from_min_size(pos2(rect.center().x - tamanho.x * escala / 2.0, rect.top()), *tamanho * escala);
+                pintor.image(textura.id(), caixa, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                let r = ui
+                    .interact(caixa, Id::new(("diagrama", caminho, i)), Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::ZoomIn)
+                    .on_hover_text("Clique para ampliar");
+                if r.clicked() {
+                    clicado = Some(k);
+                }
+            }
+            Some(EstadoDiagrama::Erro(e)) => {
+                pintor.rect(
+                    rect,
+                    CornerRadius::same(tema::RAIO_CONTROLE),
+                    leitura::fundo_do_bloco(p),
+                    Stroke::new(1.0, p.erro.gamma_multiply(0.5)),
+                    StrokeKind::Inside,
+                );
+                pintor.circle_filled(pos2(rect.left() + 18.0, rect.top() + 22.0), 3.5, p.erro);
+                let g = pintor.layout(e.clone(), FontId::proportional(13.0), p.texto, rect.width() - 46.0);
+                pintor.galley(pos2(rect.left() + 30.0, rect.top() + 14.0), g, p.texto);
+                let codigo = pintor.layout(dg.texto.clone(), FontId::monospace(11.5), p.suave, rect.width() - 46.0);
+                pintor.galley(pos2(rect.left() + 30.0, rect.top() + 48.0), codigo, p.suave);
+            }
+            _ => {
+                // Desenhando: o código apagado por trás e o aviso por cima.
+                pintor.rect_filled(rect, CornerRadius::same(tema::RAIO_CONTROLE), leitura::fundo_do_bloco(p));
+                let g = pintor.layout(dg.texto.clone(), FontId::monospace(11.5), p.suave.gamma_multiply(0.45), rect.width() - 28.0);
+                pintor.galley(rect.min + vec2(14.0, 14.0), g, p.suave);
+                let nome = match dg.lingua.as_str() {
+                    "plantuml" => "PlantUML",
+                    "drawio" => "draw.io",
+                    _ => "mermaid",
+                };
+                pintor.text(rect.center(), Align2::CENTER_CENTER, format!("Desenhando o diagrama {nome}…"), FontId::proportional(13.0), p.texto);
+            }
+        }
     };
     leitura::mostrar(ui, corpo, d, Id::new(("previa-ler", caminho)), raio_do_corpo(), faixa_corte, &mut pintar);
     if cortado {
         faixa_cortado(ui, corpo, faixa_corte);
     }
+    clicado
 }
 
 /// O texto do arquivo: monoespaçado, com número de linha, sem quebra e só as
@@ -1044,6 +1197,9 @@ mod testes {
             cursor: None,
             vista: String::new(),
             historico: Vec::new(),
+            diagramas: HashMap::new(),
+            diagramas_chegados: 0,
+            ampliado: None,
             previa: None,
             ler_markdown: true,
             focar: false,

@@ -677,6 +677,10 @@ flowchart LR
   B --> C{Vale?}
   C -- sim --> D[Total com desconto]
   C -- não --> E[Mostra o motivo]
+  subgraph Loja
+    B
+    C
+  end
 ```
 
 ## Regras
@@ -703,7 +707,13 @@ flowchart LR
 fn tarefa_arquivos_leitura() {
     let (mut aba, lugares) = arvore_de_pastas(false);
     aba.arvore_de_teste().previa_de_teste("docs/fluxo-do-cupom.md", DOC_DE_EXEMPLO);
+    let mut diagrama = true;
     let mut h = harness(1600.0, 900.0, move |ui| {
+        // O diagrama já desenhado pelo núcleo (o PNG de verdade, guardado nos testes).
+        if std::mem::take(&mut diagrama) {
+            let texto = DOC_DE_EXEMPLO.split("```mermaid\n").nth(1).and_then(|r| r.split("\n```").next()).unwrap();
+            aba.arvore_de_teste().diagrama_de_teste(ui.ctx(), "mermaid", texto, include_bytes!("../tests/dados/diagrama-fluxo.png"));
+        }
         ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
         aba.mostrar(ui, ui.max_rect().shrink(20.0), &lugares, Some("IntelliJ"));
     });
