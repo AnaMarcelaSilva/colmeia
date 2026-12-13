@@ -400,6 +400,8 @@ func TestLigarImagensAoCartaoMantemAOrigem(t *testing.T) {
 // E a nota mudando com a tarefa em andamento troca o quadro do montador
 // pelo simples novo, em vez de deixar o velho até a IA voltar.
 func TestAgenteEscreveOQuadroDaReuniao(t *testing.T) {
+	// Um "claude" falso: o agente precisa subir para ter o token, e o CI não tem o Claude Code.
+	claudeQueAnota(t)
 	esperaSimples, esperaMontador, esperaNota := EsperaSimples, EsperaMontador, EsperaNota
 	EsperaSimples, EsperaMontador, EsperaNota = 10*time.Millisecond, time.Hour, time.Hour
 	t.Cleanup(func() { EsperaSimples, EsperaMontador, EsperaNota = esperaSimples, esperaMontador, esperaNota })
@@ -477,6 +479,8 @@ func TestAgenteEscreveOQuadroDaReuniao(t *testing.T) {
 // todos os itens dela. A lousa da sprint desenha o quadro da sprint. O
 // agente lê os dois de uma vez e escreve o de uma reunião só.
 func TestQuadroDaSprintSaiDaNotaDaSprint(t *testing.T) {
+	// Um "claude" falso: o agente precisa subir para ter o token, e o CI não tem o Claude Code.
+	claudeQueAnota(t)
 	esperaSimples, esperaMontador, esperaNota := EsperaSimples, EsperaMontador, EsperaNota
 	EsperaSimples, EsperaMontador, EsperaNota = 10*time.Millisecond, time.Hour, time.Hour
 	t.Cleanup(func() { EsperaSimples, EsperaMontador, EsperaNota = esperaSimples, esperaMontador, esperaNota })
