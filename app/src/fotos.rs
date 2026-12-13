@@ -183,7 +183,11 @@ fn harness(largura: f32, altura: f32, mut tela: impl FnMut(&mut egui::Ui) + 'sta
 
 /// Grava a foto em app/tests/fotos/<nome>.png.
 fn foto(h: &mut Harness<'_>, nome: &str) {
-    h.snapshot_options(nome, &SnapshotOptions::default().output_path("tests/fotos"));
+    // As fotos são gravadas no Linux; o Windows suaviza a borda das letras de
+    // outro jeito e algumas dezenas de pixels mudam sem nada ter mudado.
+    let tolerados = if cfg!(windows) { 100 } else { 0 };
+    let opcoes = SnapshotOptions::default().output_path("tests/fotos").max_failed_pixels(tolerados);
+    h.snapshot_options(nome, &opcoes);
 }
 
 #[test]
