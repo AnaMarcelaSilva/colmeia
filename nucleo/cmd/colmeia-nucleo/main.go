@@ -22,6 +22,7 @@ import (
 
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/api"
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/atualizacao"
+	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/caminho"
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/canal"
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/chaveiro"
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/dados"
@@ -71,6 +72,9 @@ func main() {
 		fmt.Println("núcleo encerrado")
 		return
 	}
+	// Aberto pelo menu de apps, o núcleo não tem o PATH do terminal; sem isso
+	// o Claude Code em ~/.local/bin fica "não encontrado" e os agentes não abrem.
+	caminho.Completar(context.Background())
 	if *quantidade < 1 || *quantidade > 64 {
 		log.Fatal("--terminais precisa estar entre 1 e 64")
 	}
