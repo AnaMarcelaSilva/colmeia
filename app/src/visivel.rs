@@ -10,7 +10,7 @@
 //! (Wayland, Windows, macOS), segue o que o egui informa.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::AtomicI64;
 
 /// O perfil de agora (a tela atualiza; a thread lê na hora de avisar).
 pub type PerfilAtual = Arc<AtomicI64>;
@@ -30,7 +30,7 @@ pub fn vigiar(frame: &eframe::Frame, perfil: PerfilAtual) -> Result<(), String> 
         .name("janela-visivel".into())
         .spawn(move || {
             x.laco(|visivel| {
-                let p = perfil.load(Ordering::Relaxed);
+                let p = perfil.load(std::sync::atomic::Ordering::Relaxed);
                 if p > 0 {
                     crate::eventos::avisar_minimizada(p, !visivel);
                 }
@@ -48,6 +48,8 @@ pub fn vigiar(_: &eframe::Frame, _: PerfilAtual) -> Result<(), String> {
 /// À vista: mapeada, sem o HIDDEN, na área de trabalho atual (ou em todas)
 /// e ativa (a janela em uso, ou um diálogo dela). Sem gerenciador de
 /// janelas as propriedades não existem e valem como à vista.
+/// Fora do Linux só o teste usa.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn a_vista(mapeada: bool, oculta: bool, area_da_janela: Option<u32>, area_atual: Option<u32>, ativa: bool) -> bool {
     const TODAS: u32 = 0xFFFF_FFFF;
     let na_atual = match (area_da_janela, area_atual) {
