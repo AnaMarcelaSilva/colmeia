@@ -59,6 +59,7 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e as
 
 ### Corrigido
 
+- **Claude Code "não encontrado no sistema" com a Colmeia aberta pelo menu de apps:** aberta pelo menu, a Colmeia herdava o PATH da sessão gráfica, que não lê o `~/.bashrc` e não tem `~/.local/bin` se a pasta foi criada depois do login (é onde o instalador do Claude Code põe o programa). O núcleo agora pergunta o PATH ao seu shell de login ao iniciar, junta as pastas onde os instaladores costumam pôr os programas (`~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `~/.cargo/bin` e outras, só as que existem) e repete isso quando falta alguma ferramenta na tela das contas, então uma instalada com a Colmeia aberta aparece sem reiniciar. Os agentes e terminais herdam o mesmo PATH. No Windows nada muda.
 - **Gerar sprint com IA recusava a proposta inteira por uma descrição longa:** a descrição proposta vira a nota da sprint, mas o limite era 1.000 caracteres e o pedido não dizia isso. Agora vai até o tamanho da nota (4.000), o pedido diz o limite e o formato da nota da sprint (seções em negrito, todos os itens com o estado) e pede para não perder item ao reescrever.
 - **Caixa de mensagem com texto longo:** um texto colado grande vazava da caixa e passava por baixo dos botões. Agora ela cresce até 5 linhas, contando as que quebram pela largura, e rola por dentro.
 - **Pauta da daily em tela cheia:** o nome da tarefa ficava acima do visto e da bolinha; agora ficam na mesma linha.

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/caminho"
 )
 
 type Ferramenta struct {
@@ -36,7 +38,15 @@ var conhecidas = []conhecida{
 }
 
 // Detectar procura cada ferramenta no PATH e lê a versão (com limite de tempo).
+// Se falta alguma, refaz o PATH pelo login antes: ela pode ter sido instalada
+// com o núcleo já aberto.
 func Detectar(ctx context.Context) []Ferramenta {
+	for _, c := range conhecidas {
+		if _, err := exec.LookPath(c.executavel); err != nil {
+			caminho.Completar(ctx)
+			break
+		}
+	}
 	lista := make([]Ferramenta, 0, len(conhecidas))
 	for _, c := range conhecidas {
 		f := Ferramenta{ID: c.id, Nome: c.nome, ContaSeparada: c.variavel != "", Variavel: c.variavel}
