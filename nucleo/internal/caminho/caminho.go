@@ -82,6 +82,10 @@ func pathDoLogin(ctx context.Context, sh string) string {
 	cmd.Stderr = nil
 	// Sem terminal: um perfil que pergunte algo não fica esperando.
 	cmd.Env = append(os.Environ(), "TERM=dumb")
+	// Um programa que o perfil deixa rodando (ssh-agent, tmux) herda a saída
+	// e a mantém aberta depois de o shell sair; sem isto o núcleo esperaria
+	// por ele para sempre e a Colmeia não abriria.
+	cmd.WaitDelay = time.Second
 	saida, err := cmd.Output()
 	if err != nil && len(saida) == 0 {
 		return ""

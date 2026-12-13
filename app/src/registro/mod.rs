@@ -955,28 +955,26 @@ impl Registro {
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text("Tema, favo do fundo e cartões");
         botao.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "aparencia do leitor"));
-        egui::Popup::menu(&botao)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| {
-                ui.set_min_width(300.0);
-                ui.spacing_mut().item_spacing.y = 8.0;
-                ui.label(RichText::new("Tema").color(p.suave).size(12.0));
-                let atual = tema::escolha_atual();
-                let i = tema::Escolha::TODAS.iter().position(|e| *e == atual).unwrap_or(0);
-                if let Some(n) = tema::segmentado(ui, &tema::Escolha::TODAS.map(|e| e.nome()), i) {
-                    tema_pedido = Some(tema::Escolha::TODAS[n]);
-                }
-                ui.label(RichText::new("Favo do fundo").color(p.suave).size(12.0));
-                let forca = tema::forca_do_favo();
-                let solidos = tema::cartoes_solidos();
-                let i = tema::ForcaFavo::TODAS.iter().position(|f| *f == forca).unwrap_or(2);
-                if let Some(n) = tema::segmentado(ui, &tema::ForcaFavo::TODAS.map(|f| f.curto()), i) {
-                    tema::definir_fundo(tema::ForcaFavo::TODAS[n], solidos);
-                }
-                if tema::opcao_menu(ui, "Cartões sólidos sobre o favo", solidos) {
-                    tema::definir_fundo(forca, !solidos);
-                }
-            });
+        egui::Popup::menu(&botao).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            ui.set_min_width(300.0);
+            ui.spacing_mut().item_spacing.y = 8.0;
+            ui.label(RichText::new("Tema").color(p.suave).size(12.0));
+            let atual = tema::escolha_atual();
+            let i = tema::Escolha::TODAS.iter().position(|e| *e == atual).unwrap_or(0);
+            if let Some(n) = tema::segmentado(ui, &tema::Escolha::TODAS.map(|e| e.nome()), i) {
+                tema_pedido = Some(tema::Escolha::TODAS[n]);
+            }
+            ui.label(RichText::new("Favo do fundo").color(p.suave).size(12.0));
+            let forca = tema::forca_do_favo();
+            let solidos = tema::cartoes_solidos();
+            let i = tema::ForcaFavo::TODAS.iter().position(|f| *f == forca).unwrap_or(2);
+            if let Some(n) = tema::segmentado(ui, &tema::ForcaFavo::TODAS.map(|f| f.curto()), i) {
+                tema::definir_fundo(tema::ForcaFavo::TODAS[n], solidos);
+            }
+            if tema::opcao_menu(ui, "Cartões sólidos sobre o favo", solidos) {
+                tema::definir_fundo(forca, !solidos);
+            }
+        });
         let pintor = ui.painter();
         let teclas = [("↑↓", "tarefa"), ("←→", "imagem"), ("espaço", "apresentada"), ("Enter", "abrir"), ("Q", "lousa"), ("Esc", "sair")];
         let mut xr = barra.right() - 20.0;

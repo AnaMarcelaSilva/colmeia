@@ -430,7 +430,13 @@ impl Registro {
         let e = escala;
         let mut pedidos = Vec::new();
         let area = ui.max_rect();
-        ui.painter().rect(area, CornerRadius::same(16), tema::fundo_de_cartao(p.superficie.gamma_multiply(0.7), p.superficie), Stroke::new(1.0, p.borda.gamma_multiply(0.6)), StrokeKind::Inside);
+        ui.painter().rect(
+            area,
+            CornerRadius::same(16),
+            tema::fundo_de_cartao(p.superficie.gamma_multiply(0.7), p.superficie),
+            Stroke::new(1.0, p.borda.gamma_multiply(0.6)),
+            StrokeKind::Inside,
+        );
         let interno = area.shrink2(vec2(20.0 * e, 16.0 * e));
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(interno).layout(egui::Layout::top_down(egui::Align::Min)));
         let ui = &mut ui;

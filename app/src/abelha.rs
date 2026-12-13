@@ -294,13 +294,7 @@ pub fn resumo(
                         if let Some(c) = acao.get(..1) {
                             acao = c.to_uppercase() + &acao[1..];
                         }
-                        linha(
-                            ui,
-                            estado,
-                            (t.titulo.clone(), String::new()),
-                            (acao, format!(" · {}{desde}", t.projeto)),
-                            (t.id, Some(a.id)),
-                        );
+                        linha(ui, estado, (t.titulo.clone(), String::new()), (acao, format!(" · {}{desde}", t.projeto)), (t.id, Some(a.id)));
                     }
                 }
                 if !algum && t.coluna == Coluna::AguardandoVoce {

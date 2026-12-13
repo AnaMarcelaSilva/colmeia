@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestEntreMarcasIgnoraOQueOPerfilEscreve(t *testing.T) {
@@ -86,5 +87,27 @@ func TestCompletarSemShellMantemOPath(t *testing.T) {
 	Completar(context.Background())
 	if got := os.Getenv("PATH"); !strings.HasPrefix(got, "/usr/bin:/bin") {
 		t.Fatalf("sem shell o PATH devia continuar: %q", got)
+	}
+}
+
+// Um perfil que deixa um programa em segundo plano segurando a saída não pode
+// prender o núcleo: o limite e o WaitDelay soltam.
+func TestCompletarNaoTravaComProgramaNoFundo(t *testing.T) {
+	home := t.TempDir()
+	perfil := "sleep 60 &\n"
+	if err := os.WriteFile(filepath.Join(home, ".profile"), []byte(perfil), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv("ENV", "")
+	t.Setenv("PATH", "/usr/bin:/bin")
+	inicio := time.Now()
+	Completar(context.Background())
+	if d := time.Since(inicio); d > limite+3*time.Second {
+		t.Fatalf("Completar levou %s", d)
+	}
+	if !strings.Contains(os.Getenv("PATH"), "/usr/bin") {
+		t.Fatalf("o PATH de antes sumiu: %q", os.Getenv("PATH"))
 	}
 }

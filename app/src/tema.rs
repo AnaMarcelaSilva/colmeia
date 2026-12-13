@@ -636,7 +636,13 @@ pub fn abas(ui: &mut egui::Ui, abas: &[Aba], escolhida: usize, ate_x: f32) -> Op
     let _ = ate_x;
     let (fora, _) = ui.allocate_exact_size(vec2(larguras.iter().sum::<f32>() + 6.0, 40.0), Sense::hover());
     let caixa = Rect::from_min_size(pos2(fora.left(), fora.center().y - 18.0), vec2(fora.width(), 36.0));
-    ui.painter().rect(caixa, CornerRadius::same(RAIO_CONTROLE + 2), p.superficie, Stroke::new(1.0, misturar(p.borda, p.superficie, 0.3)), egui::StrokeKind::Inside);
+    ui.painter().rect(
+        caixa,
+        CornerRadius::same(RAIO_CONTROLE + 2),
+        p.superficie,
+        Stroke::new(1.0, misturar(p.borda, p.superficie, 0.3)),
+        egui::StrokeKind::Inside,
+    );
     let rect = caixa.shrink(3.0);
     let id = ui.id().with(("abas", abas[0].nome));
     let partes: Vec<Rect> = larguras
@@ -2124,7 +2130,9 @@ pub fn aviso(ctx: &egui::Context, ancora: Pos2, tipo: TipoAviso, texto: &str, ac
                     // A ação é um link na cor de destaque: o aviso fica leve.
                     if let Some(a) = acao {
                         ui.add_space(12.0);
-                        let r = ui.add(egui::Label::new(RichText::new(a).color(p.destaque).strong().size(13.5)).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let r = ui
+                            .add(egui::Label::new(RichText::new(a).color(p.destaque).strong().size(13.5)).sense(Sense::click()))
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
                         if r.hovered() {
                             ui.painter().hline(r.rect.x_range(), r.rect.bottom(), Stroke::new(1.0, p.destaque));
                         }

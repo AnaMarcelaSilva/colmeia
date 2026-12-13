@@ -28,8 +28,8 @@ import (
 
 // Limites do pedido e do que o agente pode propor.
 const (
-	MaxPedido    = 500
-	MaxTitulo    = 120
+	MaxPedido = 500
+	MaxTitulo = 120
 	// A descrição aceita vira a nota da sprint da tarefa: vai até o tamanho
 	// da nota, que leva a lista da sprint inteira com as seções.
 	MaxDescricao = dados.MaxNota

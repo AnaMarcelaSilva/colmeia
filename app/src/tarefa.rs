@@ -231,9 +231,7 @@ impl Colmeia {
         let demo = self.demo;
         let editor = self.editor;
         ui.horizontal(|ui| {
-            voltar = tema::botao_secundario(ui, &format!("‹ {volta_para}"))
-                .on_hover_text(format!("Voltar para {volta_para} (Ctrl+Esc)"))
-                .clicked();
+            voltar = tema::botao_secundario(ui, &format!("‹ {volta_para}")).on_hover_text(format!("Voltar para {volta_para} (Ctrl+Esc)")).clicked();
             ui.add_space(8.0);
             // O título é o que se corta: os botões da direita, o número, a
             // branch e a etiqueta de estado nunca. O título inteiro fica na dica.
