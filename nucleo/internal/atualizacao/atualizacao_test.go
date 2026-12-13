@@ -347,7 +347,8 @@ func TestTrocaEVoltaOsProgramasEOBanco(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dirBin, "colmeia-voz")); string(b) != "voz antiga" {
 		t.Fatalf("mexeu na voz: %q", b)
 	}
-	if info, _ := os.Stat(filepath.Join(dirBin, "colmeia")); info.Mode().Perm() != 0o755 {
+	// O Windows não tem os bits de execução: lá o modo é só leitura ou não.
+	if info, _ := os.Stat(filepath.Join(dirBin, "colmeia")); runtime.GOOS != "windows" && info.Mode().Perm() != 0o755 {
 		t.Fatalf("permissão %v", info.Mode())
 	}
 	if sobra, _ := filepath.Glob(filepath.Join(dirBin, ".*.novo")); len(sobra) != 0 {
