@@ -2584,6 +2584,7 @@ impl Colmeia {
                     }
                     self.dialogo = Some(Dialogo::Atualizacao(dialogos::Atualizacao::new(self.atualizacao.clone())));
                 }
+                Acao::Novidades => self.dialogo = Some(Dialogo::Novidades(dialogos::Novidades::da_versao_instalada())),
                 Acao::ProcurarAtualizacao(ligado) => match api::procurar_ao_abrir(ligado) {
                     Ok(()) => self.atualizacao.procurar = ligado,
                     Err(e) => self.erro(format!("Não consegui mudar a opção: {e}"), ctx.input(|i| i.time)),

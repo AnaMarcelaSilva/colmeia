@@ -839,6 +839,19 @@ fn apagar_workspace_com_o_nome() {
     foto(&mut h, "apagar-workspace-confere");
 }
 
+/// "Ver o que mudou" no menu do perfil: as notas da versão instalada.
+#[test]
+fn novidades_da_versao() {
+    let notas = "### Adicionado\n\n- **Páginas publicadas pelos agentes:** o agente publica uma página na tarefa e ela aparece em Arquivos.\n- **Alt+setas entre os terminais:** Alt+↓ passa para o próximo terminal da tarefa.\n\n### Corrigido\n\n- **Cupom duplicado na loja-web:** o desconto não soma mais duas vezes.";
+    let mut dialogo = crate::dialogos::Dialogo::Novidades(crate::dialogos::Novidades::de_teste("0.5.0", notas));
+    let mut h = harness(760.0, 560.0, move |ui| {
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
+        let _ = dialogo.mostrar(ui.ctx(), 1);
+    });
+    h.run();
+    foto(&mut h, "novidades-da-versao");
+}
+
 /// O resumo da abelha: a tarefa em destaque, sem o nome do agente.
 #[test]
 fn resumo_da_abelha() {
