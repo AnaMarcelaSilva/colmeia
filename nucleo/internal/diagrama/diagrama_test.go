@@ -33,8 +33,10 @@ func TestSkinDoPlantUML(t *testing.T) {
 // Com um Chrome na máquina: desenha um mermaid e um draw.io de verdade.
 // COLMEIA_SALVAR_DESENHO=<pasta> guarda os PNGs para olhar.
 func TestDesenhoDeVerdade(t *testing.T) {
-	if testing.Short() {
-		t.Skip("sem o Chrome no modo curto")
+	// Como em navegador_test: o Chrome de verdade só com COLMEIA_TESTE_NAVEGADOR=1
+	// (no CI do Linux ele não sobe com a sandbox).
+	if testing.Short() || os.Getenv("COLMEIA_TESTE_NAVEGADOR") != "1" {
+		t.Skip("defina COLMEIA_TESTE_NAVEGADOR=1 para desenhar num Chrome de verdade")
 	}
 	if _, _, err := navegador.Encontrar(); err != nil {
 		t.Skip("sem Chrome")

@@ -65,7 +65,7 @@ func TestPaginasPublicadas(t *testing.T) {
 		t.Error("o agente leu a página pela rota do usuário")
 	}
 
-	if _, _, err := navegador.Encontrar(); err == nil && !testing.Short() {
+	if _, _, err := navegador.Encontrar(); err == nil && !testing.Short() && os.Getenv("COLMEIA_TESTE_NAVEGADOR") == "1" {
 		status, cab, corpo := pedirBytesComo(t, tokenTela, "GET", srv.URL+"/v1/paginas/2/imagem?largura=800")
 		if status != http.StatusOK || cab.Get("X-Largura") != "800" || cab.Get("X-Altura") == "" {
 			t.Fatalf("imagem: %d %v %s", status, cab, corpo)

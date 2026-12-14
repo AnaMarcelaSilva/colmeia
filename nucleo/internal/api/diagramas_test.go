@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"image/png"
 	"net/http"
+	"os"
 	"testing"
 
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/navegador"
@@ -18,8 +19,10 @@ func TestDiagramaPelaAPI(t *testing.T) {
 	if status, r := pedir(t, "POST", srv.URL+"/v1/diagramas", map[string]any{"lingua": "go", "texto": "x"}); status != http.StatusUnprocessableEntity || r["erro"] == nil {
 		t.Fatalf("língua estranha: %d %v", status, r)
 	}
-	if testing.Short() {
-		t.Skip("sem o Chrome no modo curto")
+	// Como em navegador_test: o Chrome de verdade só com COLMEIA_TESTE_NAVEGADOR=1
+	// (no CI do Linux ele não sobe com a sandbox).
+	if testing.Short() || os.Getenv("COLMEIA_TESTE_NAVEGADOR") != "1" {
+		t.Skip("defina COLMEIA_TESTE_NAVEGADOR=1 para desenhar num Chrome de verdade")
 	}
 	if _, _, err := navegador.Encontrar(); err != nil {
 		t.Skip("sem Chrome")
