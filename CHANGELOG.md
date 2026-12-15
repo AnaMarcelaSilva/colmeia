@@ -2,6 +2,12 @@
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e as versões seguem [SemVer](https://semver.org/lang/pt-BR/). A Colmeia foi construída em entregas (A a H); dentro de cada versão, as mudanças vêm agrupadas pela entrega que as trouxe, da mais nova para a mais antiga.
 
+## [Não lançado]
+
+### Adicionado
+
+- **Levar a Colmeia para outro computador:** no menu do perfil, "Levar a Colmeia…" gera um arquivo .colmeia com o que você escolher: os perfis, os workspaces e as tarefas (as concluídas desde uma data; cada tarefa pode ficar de fora), e junto as conexões de banco com as senhas, o conhecimento, as rotinas, os comandos, as conversas do Claude Code e, se quiser, as contas de IA. Com senhas ou contas, o arquivo vai cifrado com uma senha sua. Numa Colmeia nova, "Trazer de outra Colmeia" (na primeira tela e no menu do perfil) mostra o que vem, pede a pasta de cada projeto neste computador e abre a Colmeia de novo com tudo; o código dos projetos não vai no arquivo, porque está no git. Por enquanto o arquivo só entra numa Colmeia sem projetos.
+
 ## [0.5.0] · 14/12/2026
 
 ### Adicionado
