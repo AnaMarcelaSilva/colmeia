@@ -27,6 +27,7 @@ import (
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/chaveiro"
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/dados"
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/mcp"
+	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/pacote"
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/terminal"
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/uso"
 )
@@ -103,6 +104,10 @@ func main() {
 	if registro := abrirRegistro(dirDados); registro != nil {
 		defer registro.Close()
 		log.SetOutput(io.MultiWriter(os.Stderr, registro))
+	}
+	// Um pacote de outra Colmeia preparado antes de reiniciar entra agora, antes de abrir o banco.
+	if err := pacote.AplicarPendente(dirDados); err != nil {
+		log.Printf("trazendo o pacote: %v", err)
 	}
 	banco, err := dados.Abrir(dirDados)
 	if err != nil {

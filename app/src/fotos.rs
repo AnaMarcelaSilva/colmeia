@@ -839,6 +839,79 @@ fn apagar_workspace_com_o_nome() {
     foto(&mut h, "apagar-workspace-confere");
 }
 
+/// Levar a Colmeia: a árvore com uma lista aberta, o que vai junto e a senha.
+#[test]
+fn levar_a_colmeia() {
+    let t = |id, titulo: &str, coluna: &str| crate::api::TarefaParaLevar {
+        id,
+        titulo: titulo.into(),
+        projeto: "loja-web".into(),
+        coluna: coluna.into(),
+        atualizada_em: "2026-12-10T10:00:00Z".into(),
+    };
+    let conteudo = crate::api::ConteudoParaLevar {
+        perfis: vec![crate::api::PerfilParaLevar {
+            id: 1,
+            nome: "Estudo".into(),
+            workspaces: vec![
+                crate::api::WorkspaceParaLevar {
+                    id: 1,
+                    nome: "Loja".into(),
+                    projetos: 2,
+                    tarefas: vec![t(1, "Cupom duplicado", "revisao"), t(2, "Frete grátis", "backlog"), t(3, "Checkout novo", "concluido")],
+                },
+                crate::api::WorkspaceParaLevar { id: 2, nome: "Estudos".into(), projetos: 1, tarefas: vec![t(4, "Trilha de Go", "trabalhando")] },
+            ],
+            bancos: 3,
+            conhecimento: 5,
+            rotinas: 1,
+            comandos: 4,
+            contas_ia: 1,
+        }],
+        pasta: "/home/voce".into(),
+        chaveiro: true,
+    };
+    let mut dialogo = crate::dialogos::Dialogo::Levar(Box::new(crate::levar::Levar::de_teste(conteudo)));
+    let mut h = harness(900.0, 1000.0, move |ui| {
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
+        let _ = dialogo.mostrar(ui.ctx(), 1);
+    });
+    h.run();
+    foto(&mut h, "levar-a-colmeia");
+}
+
+/// Trazer de outra Colmeia: o que vem e a pasta de cada projeto.
+#[test]
+fn trazer_de_outra_colmeia() {
+    let leitura = crate::api::LeituraPacote {
+        pede_senha: false,
+        nova: true,
+        manifesto: Some(crate::api::Manifesto {
+            versao: "0.5.0".into(),
+            criado_em: "2026-12-15T16:00:00-03:00".into(),
+            perfis: vec!["Estudo".into()],
+            projetos: vec![
+                crate::api::ProjetoNoPacote { id: 1, nome: "loja-web".into(), caminho: "/tmp".into(), workspace: "Loja".into() },
+                crate::api::ProjetoNoPacote { id: 2, nome: "cupom".into(), caminho: "/home/voce/projetos/cupom".into(), workspace: "Loja".into() },
+            ],
+            tarefas: 32,
+            anexos: 124,
+            paginas: 24,
+            conversas: 12,
+            senhas: 3,
+            contas: 0,
+            bytes: 0,
+        }),
+    };
+    let mut dialogo = crate::dialogos::Dialogo::Trazer(Box::new(crate::levar::Trazer::de_teste(leitura)));
+    let mut h = harness(900.0, 760.0, move |ui| {
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
+        let _ = dialogo.mostrar(ui.ctx(), 1);
+    });
+    h.run();
+    foto(&mut h, "trazer-de-outra-colmeia");
+}
+
 /// "Ver o que mudou" no menu do perfil: as notas da versão instalada.
 #[test]
 fn novidades_da_versao() {

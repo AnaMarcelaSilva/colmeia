@@ -29,6 +29,7 @@ mod gaveta;
 mod icones;
 mod lateral;
 mod leitura;
+mod levar;
 mod lousa;
 mod mascara;
 mod paginas;
@@ -2585,6 +2586,8 @@ impl Colmeia {
                     self.dialogo = Some(Dialogo::Atualizacao(dialogos::Atualizacao::new(self.atualizacao.clone())));
                 }
                 Acao::Novidades => self.dialogo = Some(Dialogo::Novidades(dialogos::Novidades::da_versao_instalada())),
+                Acao::Levar => self.dialogo = Some(Dialogo::Levar(Box::new(levar::Levar::new()))),
+                Acao::Trazer => self.dialogo = Some(Dialogo::Trazer(Box::new(levar::Trazer::new()))),
                 Acao::ProcurarAtualizacao(ligado) => match api::procurar_ao_abrir(ligado) {
                     Ok(()) => self.atualizacao.procurar = ligado,
                     Err(e) => self.erro(format!("Não consegui mudar a opção: {e}"), ctx.input(|i| i.time)),

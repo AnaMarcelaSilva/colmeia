@@ -175,6 +175,7 @@ func (s *Servidor) Rotas() http.Handler {
 		s.iniciarRotinas()
 		s.iniciarVoz(mux)
 		s.iniciarAtualizacao(mux)
+		s.rotasPacote(mux)
 	}
 	if s.Demo {
 		mux.HandleFunc("POST /v1/demo/carga", s.carga)

@@ -3224,3 +3224,112 @@ pub fn rodadas(rotina: i64) -> Result<Vec<Rodada>, String> {
 pub fn rodada(id: i64) -> Result<Rodada, String> {
     chamar("GET", &format!("/v1/rodadas/{id}"), None)
 }
+
+// ----------------------------------------------------------------- Levar a Colmeia
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct TarefaParaLevar {
+    pub id: i64,
+    pub titulo: String,
+    pub projeto: String,
+    pub coluna: String,
+    #[serde(default)]
+    pub atualizada_em: String,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct WorkspaceParaLevar {
+    pub id: i64,
+    pub nome: String,
+    pub projetos: usize,
+    pub tarefas: Vec<TarefaParaLevar>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct PerfilParaLevar {
+    pub id: i64,
+    pub nome: String,
+    pub workspaces: Vec<WorkspaceParaLevar>,
+    pub bancos: usize,
+    pub conhecimento: usize,
+    pub rotinas: usize,
+    pub comandos: usize,
+    pub contas_ia: usize,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct ConteudoParaLevar {
+    pub perfis: Vec<PerfilParaLevar>,
+    #[serde(default)]
+    pub pasta: String,
+    #[serde(default)]
+    pub chaveiro: bool,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct ProjetoNoPacote {
+    pub id: i64,
+    pub nome: String,
+    pub caminho: String,
+    #[serde(default)]
+    pub workspace: String,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Manifesto {
+    #[serde(default)]
+    pub versao: String,
+    #[serde(default)]
+    pub criado_em: String,
+    #[serde(default)]
+    pub perfis: Vec<String>,
+    #[serde(default)]
+    pub projetos: Vec<ProjetoNoPacote>,
+    #[serde(default)]
+    pub tarefas: usize,
+    #[serde(default)]
+    pub anexos: usize,
+    #[serde(default)]
+    pub paginas: usize,
+    #[serde(default)]
+    pub conversas: usize,
+    #[serde(default)]
+    pub senhas: usize,
+    #[serde(default)]
+    pub contas: usize,
+    #[serde(default)]
+    pub bytes: i64,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct LeituraPacote {
+    #[serde(default)]
+    pub pede_senha: bool,
+    pub manifesto: Option<Manifesto>,
+    #[serde(default)]
+    pub nova: bool,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct PacoteTrazido {
+    #[serde(default)]
+    pub senhas: usize,
+}
+
+pub fn conteudo_para_levar() -> Result<ConteudoParaLevar, String> {
+    chamar("GET", "/v1/pacote/conteudo", None)
+}
+
+/// Gera o arquivo: com muitas imagens, leva alguns minutos.
+pub fn gerar_pacote(opcoes: serde_json::Value) -> Result<Manifesto, String> {
+    chamar_ate("POST", "/v1/pacote/gerar", Some(opcoes), std::time::Duration::from_secs(900))
+}
+
+pub fn ler_pacote(caminho: &str, senha: &str) -> Result<LeituraPacote, String> {
+    chamar_ate("POST", "/v1/pacote/ler", Some(json!({ "caminho": caminho, "senha": senha })), std::time::Duration::from_secs(120))
+}
+
+pub fn trazer_pacote(caminho: &str, senha: &str, pastas: &std::collections::HashMap<i64, String>) -> Result<PacoteTrazido, String> {
+    let pastas: serde_json::Map<String, serde_json::Value> = pastas.iter().map(|(id, p)| (id.to_string(), json!(p))).collect();
+    chamar_ate("POST", "/v1/pacote/trazer", Some(json!({ "caminho": caminho, "senha": senha, "pastas": pastas })), std::time::Duration::from_secs(900))
+}

@@ -110,6 +110,10 @@ pub enum Dialogo {
     Atualizacao(Atualizacao),
     /// O que mudou na versão instalada (do CHANGELOG que vem no programa).
     Novidades(Novidades),
+    /// Levar a Colmeia a outro computador (o arquivo .colmeia).
+    Levar(Box<crate::levar::Levar>),
+    /// Trazer o arquivo de outra Colmeia.
+    Trazer(Box<crate::levar::Trazer>),
     /// Apagar o histórico de mensagens de um agente.
     LimparHistorico {
         agente: i64,
@@ -411,6 +415,20 @@ impl Dialogo {
                     Dialogo::EditarWorkspace(d) => editar_workspace(ui, d),
                     Dialogo::Atualizacao(d) => atualizacao(ui, d),
                     Dialogo::Novidades(d) => novidades(ui, d),
+                    Dialogo::Levar(d) => {
+                        ui.set_width(760.0);
+                        match d.mostrar(ui) {
+                            crate::levar::Fim::Continua => Resultado::Continua,
+                            crate::levar::Fim::Fechar => Resultado::Fechar,
+                        }
+                    }
+                    Dialogo::Trazer(d) => {
+                        ui.set_width(760.0);
+                        match d.mostrar(ui) {
+                            crate::levar::Fim::Continua => Resultado::Continua,
+                            crate::levar::Fim::Fechar => Resultado::Fechar,
+                        }
+                    }
                     Dialogo::AgenteParado { tarefa, titulo, coluna, copia, escolha, erro } => agente_parado(ui, *tarefa, titulo, *coluna, *copia, escolha, erro),
                 }
             });
