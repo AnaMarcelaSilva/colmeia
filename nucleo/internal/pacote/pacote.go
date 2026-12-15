@@ -263,6 +263,11 @@ func Gerar(ctx context.Context, banco *dados.Banco, dirDados, versao string, o O
 	if info, err := arq.Stat(); err == nil {
 		m.Bytes = info.Size()
 	}
+	// No Windows um arquivo aberto não se renomeia: fecha antes.
+	if err := arq.Close(); err != nil {
+		return m, err
+	}
+	corpo.Close()
 	if err := os.Rename(parcial, o.Destino); err != nil {
 		return m, err
 	}

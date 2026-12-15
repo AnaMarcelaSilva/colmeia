@@ -891,7 +891,7 @@ fn trazer_de_outra_colmeia() {
             criado_em: "2026-12-15T16:00:00-03:00".into(),
             perfis: vec!["Estudo".into()],
             projetos: vec![
-                crate::api::ProjetoNoPacote { id: 1, nome: "loja-web".into(), caminho: "/tmp".into(), workspace: "Loja".into() },
+                crate::api::ProjetoNoPacote { id: 1, nome: "loja-web".into(), caminho: "/home/voce/projetos/loja-web".into(), workspace: "Loja".into() },
                 crate::api::ProjetoNoPacote { id: 2, nome: "cupom".into(), caminho: "/home/voce/projetos/cupom".into(), workspace: "Loja".into() },
             ],
             tarefas: 32,
