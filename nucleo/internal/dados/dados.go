@@ -104,6 +104,9 @@ CREATE TABLE IF NOT EXISTS eventos (
 	hash TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS anexos (` + colunasAnexos + `);
+-- Páginas HTML que os agentes publicam na tarefa (o HTML fica fora do banco).
+CREATE TABLE IF NOT EXISTS paginas (` + colunasPaginas + `);
+CREATE INDEX IF NOT EXISTS paginas_por_tarefa ON paginas (tarefa_id, removida);
 -- Histórico do que você mandou a cada agente (seta para cima na caixa de
 -- mensagem). Fica fora dos eventos: um segredo colado por engano pode ser
 -- apagado (decisão 0006).
@@ -237,7 +240,7 @@ CREATE INDEX IF NOT EXISTS arquivos_por_conhecimento ON conhecimento_arquivos (c
 // colunasPerfis é a definição da tabela perfis desde a versão 9 do banco
 // (com o tema fosco). A migração para ela está em migrarPerfis. As colunas
 // aviso_captura, tempo_agentes, autocompletar_sql, mascote_modelo,
-// mascote_nome, abelha_fixa, ditado e as voz_* nasceram em migrar e ficam lá.
+// mascote_nome, abelha_fixa, ditado, as voz_* e leitura nasceram em migrar e ficam lá.
 const colunasPerfis = `
 	id INTEGER PRIMARY KEY,
 	nome TEXT NOT NULL UNIQUE,
@@ -412,6 +415,8 @@ func migrar(db *sql.DB) error {
 		// O modelo do Whisper preferido (base ou small) e a pausa que encerra um comando falado.
 		{"perfis", "voz_modelo", "TEXT NOT NULL DEFAULT 'base'"},
 		{"perfis", "voz_pausa", "INTEGER NOT NULL DEFAULT 1200"},
+		// Como a aba Arquivos mostra o texto lido (tema, letra, largura).
+		{"perfis", "leitura", "TEXT NOT NULL DEFAULT ''"},
 		// Workspace recolhido na barra lateral.
 		{"workspaces", "recolhido", "INTEGER NOT NULL DEFAULT 0"},
 		// A imagem do workspace (PNG quadrado, já reduzido) e um resumo dela,
@@ -884,7 +889,8 @@ func migrarPerfis(db *sql.DB) error {
 			voz_sensibilidade INTEGER NOT NULL DEFAULT 5,
 			voz_ia INTEGER NOT NULL DEFAULT 0,
 			voz_modelo TEXT NOT NULL DEFAULT 'base',
-			voz_pausa INTEGER NOT NULL DEFAULT 1200)`,
+			voz_pausa INTEGER NOT NULL DEFAULT 1200,
+			leitura TEXT NOT NULL DEFAULT '')`,
 		`INSERT INTO perfis_nova (id, nome, tema, criado_em, aviso_captura, tempo_agentes, autocompletar_sql, mascote_modelo, mascote_nome, abelha_fixa, ditado,
 				voz_comandos, voz_abelha, voz_efeito, voz_nome, voz_sensibilidade, voz_ia, voz_modelo, voz_pausa)
 			SELECT id, nome, tema, criado_em, aviso_captura, tempo_agentes, autocompletar_sql, mascote_modelo, mascote_nome, abelha_fixa, ditado,

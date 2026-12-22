@@ -108,6 +108,12 @@ pub enum Dialogo {
     EditarWorkspace(EditarWorkspace),
     /// A versão nova: o que mudou e atualizar agora ou quando os agentes fecharem.
     Atualizacao(Atualizacao),
+    /// O que mudou na versão instalada (do CHANGELOG que vem no programa).
+    Novidades(Novidades),
+    /// Levar a Colmeia a outro computador (o arquivo .colmeia).
+    Levar(Box<crate::levar::Levar>),
+    /// Trazer o arquivo de outra Colmeia.
+    Trazer(Box<crate::levar::Trazer>),
     /// Apagar o histórico de mensagens de um agente.
     LimparHistorico {
         agente: i64,
@@ -408,6 +414,21 @@ impl Dialogo {
                     Dialogo::Voz(d) => crate::ajustes_voz::mostrar(ui, d),
                     Dialogo::EditarWorkspace(d) => editar_workspace(ui, d),
                     Dialogo::Atualizacao(d) => atualizacao(ui, d),
+                    Dialogo::Novidades(d) => novidades(ui, d),
+                    Dialogo::Levar(d) => {
+                        ui.set_width(760.0);
+                        match d.mostrar(ui) {
+                            crate::levar::Fim::Continua => Resultado::Continua,
+                            crate::levar::Fim::Fechar => Resultado::Fechar,
+                        }
+                    }
+                    Dialogo::Trazer(d) => {
+                        ui.set_width(760.0);
+                        match d.mostrar(ui) {
+                            crate::levar::Fim::Continua => Resultado::Continua,
+                            crate::levar::Fim::Fechar => Resultado::Fechar,
+                        }
+                    }
                     Dialogo::AgenteParado { tarefa, titulo, coluna, copia, escolha, erro } => agente_parado(ui, *tarefa, titulo, *coluna, *copia, escolha, erro),
                 }
             });
@@ -951,6 +972,61 @@ impl Atualizacao {
     pub fn new(estado: api::EstadoAtualizacao) -> Self {
         Atualizacao { estado, erro: None }
     }
+}
+
+/// A versão deste programa.
+pub const VERSAO: &str = env!("CARGO_PKG_VERSION");
+
+/// O CHANGELOG vai dentro do programa: "Ver o que mudou" funciona sem rede.
+const CHANGELOG: &str = include_str!("../../CHANGELOG.md");
+
+pub struct Novidades {
+    versao: String,
+    notas: String,
+}
+
+impl Novidades {
+    pub fn da_versao_instalada() -> Self {
+        Novidades { versao: VERSAO.to_string(), notas: notas_da_versao(CHANGELOG, VERSAO) }
+    }
+
+    #[cfg(test)]
+    pub fn de_teste(versao: &str, notas: &str) -> Self {
+        Novidades { versao: versao.into(), notas: notas.into() }
+    }
+}
+
+/// A seção de uma versão no CHANGELOG ("## [0.5.0] · data"), sem o título,
+/// até a próxima versão. Sem a seção, vazio.
+fn notas_da_versao(changelog: &str, versao: &str) -> String {
+    let titulo = format!("## [{versao}]");
+    let mut linhas = changelog.lines().skip_while(|l| !l.starts_with(&titulo));
+    if linhas.next().is_none() {
+        return String::new();
+    }
+    linhas.take_while(|l| !l.starts_with("## ")).collect::<Vec<_>>().join("\n").trim().to_string()
+}
+
+/// O que mudou na versão instalada, com as mesmas notas da janela de atualizar.
+fn novidades(ui: &mut egui::Ui, d: &mut Novidades) -> Resultado {
+    let p = cores();
+    tema::cabecalho(ui, &format!("O que mudou na {}", d.versao), "A versão que você usa agora.");
+    ui.add_space(12.0);
+    egui::Frame::new().fill(tema::misturar(p.superficie, p.texto, 0.04)).corner_radius(10).inner_margin(14).show(ui, |ui| {
+        egui::ScrollArea::vertical().max_height(360.0).auto_shrink([false, true]).show(ui, |ui| {
+            if d.notas.is_empty() {
+                ui.label(RichText::new("As notas desta versão não vieram no programa.").color(p.suave).size(12.5));
+            } else {
+                mostrar_notas(ui, &d.notas);
+            }
+        });
+    });
+    ui.add_space(20.0);
+    let mut fechar = false;
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        fechar = tema::botao_dialogo(ui, "Fechar", tema::EstiloBotao::Principal).on_hover_text("Esc").clicked();
+    });
+    if fechar { Resultado::Fechar } else { Resultado::Continua }
 }
 
 /// Um pedaço das notas do CHANGELOG: o título da seção, um item ou um parágrafo.
@@ -1589,6 +1665,15 @@ fn confirmar(ui: &mut egui::Ui, titulo: &str, texto: &str, erro: &mut Option<Str
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn notas_da_versao_instalada_saem_do_changelog() {
+        let changelog =
+            "# Mudanças\n\n## [Não lançado]\n\n- x\n\n## [0.5.0] · 14/12/2026\n\n### Adicionado\n\n- **A:** a.\n\n## [0.4.0] · 06/10/2026\n\n- velho\n";
+        assert_eq!(notas_da_versao(changelog, "0.5.0"), "### Adicionado\n\n- **A:** a.");
+        assert_eq!(notas_da_versao(changelog, "0.9.9"), "");
+        assert!(!notas_da_versao(CHANGELOG, VERSAO).is_empty(), "o CHANGELOG precisa ter a seção da versão do Cargo.toml");
+    }
 
     #[test]
     fn notas_da_versao_em_titulos_itens_e_paragrafos() {

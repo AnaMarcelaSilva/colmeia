@@ -183,7 +183,11 @@ fn montar_paginas(deck: &api::Deck, escondidos: &HashSet<i64>, medir: &dyn Fn(&a
         }
         let n = partes.len();
         for (k, tarefas) in partes.into_iter().enumerate() {
-            let com_slide: Vec<usize> = tarefas.iter().copied().filter(|i| !deck.slides[*i].anexos.is_empty() || deck.slides[*i].lousa.is_some()).collect();
+            let com_slide: Vec<usize> = tarefas
+                .iter()
+                .copied()
+                .filter(|i| !deck.slides[*i].anexos.is_empty() || !deck.slides[*i].paginas.is_empty() || deck.slides[*i].lousa.is_some())
+                .collect();
             paginas.push(Pagina::Bloco { secao_id: s0.secao_id, projeto: projeto.clone(), workspace: s0.workspace.clone(), tarefas, parte: k + 1, partes: n });
             paginas.extend(com_slide.into_iter().map(Pagina::Tarefa));
         }
@@ -507,6 +511,10 @@ pub struct Apresentacao {
     // Lousa da tarefa no slide
     /// A aba escolhida fica para os próximos slides que têm lousa (L troca).
     aba_lousa: bool,
+    /// Com páginas e capturas, as capturas foram escolhidas (o padrão são as páginas).
+    aba_anexos: bool,
+    /// As imagens das páginas, sem reduzir (a seção rola).
+    imagens_paginas: CacheImagens,
     lousas: HashMap<i64, LousaDoSlide>,
     desenho_lousa: lousa::desenho::Desenho,
     /// O palco da lousa do slide, por cima da apresentação (Esc volta ao slide).
@@ -630,6 +638,8 @@ impl Apresentacao {
             buscando: false,
             buscar_de_novo: false,
             aba_lousa: false,
+            aba_anexos: false,
+            imagens_paginas: CacheImagens::new(None, 6, "slide-pagina"),
             lousas: HashMap::new(),
             desenho_lousa: lousa::desenho::Desenho::novo("slide-lousa"),
             palco: None,
@@ -647,6 +657,12 @@ impl Apresentacao {
             a.tema_sessao = Some(tema::Escolha::Leitura);
         }
         a
+    }
+
+    /// A imagem de uma página já baixada, para as fotos.
+    #[cfg(test)]
+    pub fn pagina_de_teste(&mut self, ctx: &egui::Context, anexo: i64, img: egui::ColorImage) {
+        self.imagens_paginas.por_de_teste(ctx, anexo, img);
     }
 
     pub fn daily(&self) -> bool {
@@ -774,8 +790,23 @@ impl Apresentacao {
     }
 
     /// O slide mostra a lousa na coluna da direita (a aba dela, ou só ela).
-    fn mostra_lousa(&self, slide: &api::Slide) -> bool {
-        slide.lousa.is_some() && (slide.anexos.is_empty() || self.aba_lousa)
+    /// O que a coluna da direita mostra: a escolha (Páginas, Anexos ou
+    /// Lousa), se a tarefa tem; senão, a primeira que ela tem.
+    fn vista_direita(&self, slide: &api::Slide) -> Option<Direita> {
+        let tem = vistas_do_slide(slide);
+        if self.aba_lousa && tem.contains(&Direita::Lousa) {
+            return Some(Direita::Lousa);
+        }
+        if self.aba_anexos && tem.contains(&Direita::Anexos) {
+            return Some(Direita::Anexos);
+        }
+        tem.first().copied()
+    }
+
+    /// Escolhe a vista da direita (vale para os próximos slides).
+    fn escolher_direita(&mut self, v: Direita) {
+        self.aba_lousa = v == Direita::Lousa;
+        self.aba_anexos = v == Direita::Anexos;
     }
 
     /// O agente mexeu na nota da tarefa: se você está editando, o rodapé avisa
@@ -807,7 +838,8 @@ impl Apresentacao {
     }
 
     /// Troca o deck mantendo o slide pela tarefa (R), ou indo ao início pedido.
-    fn trocar_deck(&mut self, deck: api::Deck, manter: Option<i64>) {
+    fn trocar_deck(&mut self, mut deck: api::Deck, manter: Option<i64>) {
+        separar_paginas(&mut deck);
         let antes = self.atual;
         self.paginas = montar_paginas(&deck, &self.escondidos, &|_| 0.0, f32::INFINITY);
         self.repaginar = true;
@@ -1393,9 +1425,16 @@ impl Apresentacao {
         } else if tecla(Key::P) {
             self.abrir_caixa(ctx);
         } else if tecla(Key::L) {
-            // Anexos ou lousa: a escolha vale para os próximos slides.
-            if self.slide().is_some_and(|s| s.lousa.is_some() && !s.anexos.is_empty()) {
-                self.aba_lousa = !self.aba_lousa;
+            // Páginas, anexos ou lousa: passa para a próxima (vale para os próximos slides).
+            if let Some(s) = self.slide() {
+                let tem = vistas_do_slide(s);
+                if tem.len() > 1
+                    && let Some(atual) = self.vista_direita(s)
+                {
+                    let i = tem.iter().position(|v| *v == atual).unwrap_or(0);
+                    let proxima = tem[(i + 1) % tem.len()];
+                    self.escolher_direita(proxima);
+                }
             }
         } else if tecla(Key::A) {
             self.escolher_arquivos(ctx);
@@ -1509,7 +1548,7 @@ impl Apresentacao {
             self.repaginar(ui.painter(), tela.size());
         }
         self.sob_mouse = None;
-        let (direita, abas) = self.slide().map_or((false, false), |s| (!s.anexos.is_empty() || s.lousa.is_some(), !s.anexos.is_empty() && s.lousa.is_some()));
+        let (direita, abas) = self.slide().map(vistas_do_slide).map_or((false, false), |v| (!v.is_empty(), v.len() > 1));
         let r = regioes(tela.size(), direita, abas);
         let deslocar = |rect: Rect| rect.translate(tela.min.to_vec2());
         let r = Regioes {
@@ -1929,22 +1968,121 @@ impl Apresentacao {
             self.principal.insert(slide.tarefa_id, i);
         }
         self.coluna_esquerda(ui, &r, &slide);
-        // "Anexos | Lousa" quando a tarefa tem os dois.
-        if !slide.anexos.is_empty() && slide.lousa.is_some() {
+        // "Páginas | Anexos | Lousa" com o que a tarefa tiver (mais de um).
+        let tem = vistas_do_slide(&slide);
+        let vista = self.vista_direita(&slide);
+        if tem.len() > 1 {
             let mut filho = ui.new_child(egui::UiBuilder::new().max_rect(r.seletor_direita).layout(egui::Layout::left_to_right(egui::Align::Center)));
-            if let Some(i) = tema::segmentado(&mut filho, &["Anexos", "Lousa"], self.aba_lousa as usize) {
-                self.aba_lousa = i == 1;
+            let rotulos: Vec<&str> = tem.iter().map(|v| v.rotulo()).collect();
+            let atual = vista.and_then(|v| tem.iter().position(|t| *t == v)).unwrap_or(0);
+            if let Some(i) = tema::segmentado(&mut filho, &rotulos, atual) {
+                self.escolher_direita(tem[i]);
             }
         }
-        if self.mostra_lousa(&slide) {
-            self.lousa_do_slide(ui, &r, &slide, modelo);
-        } else if !slide.anexos.is_empty() {
-            self.coluna_direita(ui, &r, &slide, agora);
+        match vista {
+            Some(Direita::Lousa) => self.lousa_do_slide(ui, &r, &slide, modelo),
+            Some(Direita::Paginas) => self.secoes_de_paginas(ui, &r, &slide),
+            Some(Direita::Anexos) => self.coluna_direita(ui, &r, &slide, agora),
+            None => {}
         }
     }
 
     /// A lousa da tarefa na coluna da direita: só leitura, ajustada para
     /// caber (no máximo 100%). O clique abre o palco dela.
+    /// As páginas levadas para a reunião, como seções: o título com a
+    /// setinha (clicar abre ou fecha, e fica assim nas próximas reuniões) e,
+    /// aberta, a página, que rola dentro da seção. As abertas dividem a altura.
+    fn secoes_de_paginas(&mut self, ui: &mut egui::Ui, r: &Regioes, slide: &api::Slide) {
+        let p = cores();
+        let ctx = ui.ctx().clone();
+        let s = r.escala;
+        let px = |v: f32| (v * s).round();
+        let topo = if r.seletor_direita.height() > 0.0 { r.seletor_direita.bottom() + px(12.0) } else { r.direita.top() };
+        let area = Rect::from_min_max(pos2(r.direita.left(), topo), r.direita.max);
+        let cabeca = px(44.0).max(40.0);
+        let vao = px(10.0);
+        let n = slide.paginas.len();
+        let abertas = slide.paginas.iter().filter(|a| !a.fechada).count();
+        let fechadas_altura = n as f32 * cabeca + n.saturating_sub(1) as f32 * vao;
+        let corpo_altura = if abertas > 0 { ((area.height() - fechadas_altura) / abertas as f32).max(px(120.0)) } else { 0.0 };
+        let mut y = area.top();
+        let mut alternar = None;
+        for (k, a) in slide.paginas.iter().enumerate() {
+            let aberta = !a.fechada;
+            let titulo = Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), cabeca));
+            let resposta = ui.interact(titulo, Id::new(("secao-pagina", a.id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let raio = if aberta { CornerRadius { nw: tema::RAIO_CARTAO, ne: tema::RAIO_CARTAO, sw: 0, se: 0 } } else { CornerRadius::same(tema::RAIO_CARTAO) };
+            let fundo = if resposta.hovered() { p.realce } else { p.superficie };
+            ui.painter().rect(titulo, raio, fundo, Stroke::new(1.0, p.borda), StrokeKind::Inside);
+            let cy = titulo.center().y;
+            // A setinha: ▸ fechada, ▾ aberta (o mesmo traço, girado).
+            let c = pos2(titulo.left() + px(20.0), cy);
+            let l = px(5.0);
+            let pontos = if aberta {
+                vec![c + vec2(-l, -l * 0.5), c + vec2(0.0, l * 0.6), c + vec2(l, -l * 0.5)]
+            } else {
+                vec![c + vec2(-l * 0.5, -l), c + vec2(l * 0.6, 0.0), c + vec2(-l * 0.5, l)]
+            };
+            ui.painter().add(egui::Shape::line(pontos, Stroke::new(px(1.8).max(1.5), p.destaque)));
+            let x = titulo.left() + px(38.0);
+            let nome = if a.titulo.is_empty() { "Página" } else { a.titulo.as_str() };
+            let g = registro::texto_em_linhas(ui.painter(), nome, forte(px(16.0).max(15.0)), p.texto, titulo.width() - px(38.0) - px(140.0), 1);
+            let largura_nome = g.size().x;
+            ui.painter().galley(pos2(x, cy - g.size().y / 2.0), g, p.texto);
+            // A etiqueta: o Archify (a arquitetura) ou "página".
+            let etiqueta = if a.titulo.to_lowercase().contains("arquitetura") { "Archify" } else { "página" };
+            let ge = ui.painter().layout_no_wrap(etiqueta.into(), forte(px(11.5).max(11.0)), p.destaque);
+            let caixa = Rect::from_min_size(pos2(x + largura_nome + px(10.0), cy - ge.size().y / 2.0 - 2.0), ge.size() + vec2(px(14.0), 4.0));
+            ui.painter().rect_stroke(caixa, CornerRadius::same(9), Stroke::new(1.0, p.destaque.gamma_multiply(0.45)), StrokeKind::Inside);
+            ui.painter().galley(caixa.min + vec2(px(7.0), 2.0), ge, p.destaque);
+            let dica = if aberta { "clique para fechar" } else { "clique para abrir" };
+            ui.painter().text(pos2(titulo.right() - px(14.0), cy), egui::Align2::RIGHT_CENTER, dica, FontId::proportional(px(12.5).max(12.0)), p.suave);
+            if resposta.clicked() {
+                alternar = Some(k);
+            }
+            y += cabeca;
+            if aberta {
+                let corpo = Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), corpo_altura.min(area.bottom() - y).max(0.0)));
+                ui.painter().rect(
+                    corpo,
+                    CornerRadius { nw: 0, ne: 0, sw: tema::RAIO_CARTAO, se: tema::RAIO_CARTAO },
+                    p.terminal_fundo,
+                    Stroke::new(1.0, p.borda),
+                    StrokeKind::Inside,
+                );
+                let dentro = corpo.shrink(px(12.0));
+                match self.imagens_paginas.pedir(&ctx, a.id) {
+                    Miniatura::Pronta(t) => {
+                        let t = t.clone();
+                        let tamanho = t.size_vec2();
+                        let escala = (dentro.width() / tamanho.x).min(1.0);
+                        let mut filho = ui.new_child(egui::UiBuilder::new().max_rect(dentro).layout(egui::Layout::top_down(egui::Align::Center)));
+                        filho.set_clip_rect(dentro);
+                        egui::ScrollArea::vertical().id_salt(("rolar-pagina", a.id)).auto_shrink(false).show(&mut filho, |ui| {
+                            ui.add(egui::Image::new(&t).fit_to_exact_size(tamanho * escala).corner_radius(CornerRadius::same(tema::RAIO_CONTROLE)));
+                        });
+                    }
+                    Miniatura::Falhou => {
+                        ui.painter().text(dentro.center(), egui::Align2::CENTER_CENTER, "página indisponível", FontId::proportional(14.0), p.suave);
+                    }
+                    Miniatura::Carregando => tema::esqueleto(ui.painter(), dentro, tema::RAIO_CONTROLE),
+                }
+                y += corpo.height();
+            }
+            y += vao;
+        }
+        if let Some(k) = alternar
+            && let Some(sl) = self.deck.as_mut().and_then(|d| d.slides.iter_mut().find(|x| x.tarefa_id == slide.tarefa_id))
+            && let Some(a) = sl.paginas.get_mut(k)
+        {
+            a.fechada = !a.fechada;
+            let (id, fechada) = (a.pagina, a.fechada);
+            std::thread::spawn(move || {
+                let _ = api::fechar_pagina(id, fechada);
+            });
+        }
+    }
+
     fn lousa_do_slide(&mut self, ui: &mut egui::Ui, r: &Regioes, slide: &api::Slide, modelo: &dados::Modelo) {
         let p = cores();
         let ctx = ui.ctx().clone();
@@ -2881,6 +3019,48 @@ const ATALHOS: &[(&str, &[&str])] = &[
 ];
 
 /// Borda tracejada (traço 8, vão 6) num retângulo.
+/// O que a coluna da direita do slide pode mostrar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Direita {
+    Paginas,
+    Anexos,
+    Lousa,
+}
+
+impl Direita {
+    fn rotulo(self) -> &'static str {
+        match self {
+            Direita::Paginas => "Páginas",
+            Direita::Anexos => "Anexos",
+            Direita::Lousa => "Lousa",
+        }
+    }
+}
+
+/// As vistas que o slide tem, na ordem do seletor.
+fn vistas_do_slide(s: &api::Slide) -> Vec<Direita> {
+    let mut v = Vec::new();
+    if !s.paginas.is_empty() {
+        v.push(Direita::Paginas);
+    }
+    if !s.anexos.is_empty() {
+        v.push(Direita::Anexos);
+    }
+    if s.lousa.is_some() {
+        v.push(Direita::Lousa);
+    }
+    v
+}
+
+/// Tira dos anexos as páginas levadas para a reunião (viram seções).
+fn separar_paginas(deck: &mut api::Deck) {
+    for s in &mut deck.slides {
+        let (paginas, anexos): (Vec<_>, Vec<_>) = std::mem::take(&mut s.anexos).into_iter().partition(|a| a.pagina != 0);
+        s.anexos = anexos;
+        s.paginas = paginas;
+    }
+}
+
 fn tracejado(pintor: &egui::Painter, r: Rect, cor: Color32) {
     let cantos = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
     let caminho: Vec<Pos2> = cantos.to_vec();

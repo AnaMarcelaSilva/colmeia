@@ -1250,6 +1250,8 @@ pub enum Icone {
     Livro,
     // A versão nova, no trilho.
     Atualizar,
+    /// Subir um nível (a migalha da árvore de arquivos).
+    Subir,
 }
 
 /// Botão só com ícone, desenhado (a fonte não garante os símbolos): sem
@@ -1304,6 +1306,10 @@ pub fn desenhar_icone(pintor: &egui::Painter, c: Pos2, icone: Icone, cor: Color3
             let m = 4.5;
             pintor.line_segment([c + vec2(-m, -m), c + vec2(m, m)], traco);
             pintor.line_segment([c + vec2(-m, m), c + vec2(m, -m)], traco);
+        }
+        Icone::Subir => {
+            pintor.line_segment([c + vec2(0.0, -5.5), c + vec2(0.0, 5.5)], traco);
+            pintor.add(Shape::line(vec![c + vec2(-4.0, -1.5), c + vec2(0.0, -5.5), c + vec2(4.0, -1.5)], traco));
         }
         Icone::Anterior | Icone::Proximo => {
             let lado = if icone == Icone::Anterior { 1.0 } else { -1.0 };

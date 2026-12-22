@@ -50,10 +50,66 @@ pub enum Bloco {
     },
     /// Uma linha em branco entre blocos (só o espaço).
     Vazio,
+    /// Só nos documentos (`ler_documento`): a citação ("> "), cada linha à
+    /// parte; a linha horizontal ("---"); e o bloco cercado de um diagrama
+    /// (mermaid, plantuml), com a língua dele.
+    Citacao(Vec<Vec<Trecho>>),
+    Regra,
+    Diagrama {
+        lingua: String,
+        texto: String,
+    },
+}
+
+/// As línguas de bloco cercado que são diagrama.
+pub fn lingua_de_diagrama(lingua: &str) -> bool {
+    matches!(lingua.to_ascii_lowercase().as_str(), "mermaid" | "plantuml" | "puml")
 }
 
 /// Lê o texto da nota em blocos.
 pub fn ler(texto: &str) -> Vec<Bloco> {
+    ler_com(texto, false)
+}
+
+/// Lê um documento (um .md aberto na aba Arquivos): além do que a nota
+/// entende, títulos até ######, citações, a linha horizontal, os diagramas
+/// cercados e os links e imagens, que ficam só com o texto deles.
+pub fn ler_documento(texto: &str) -> Vec<Bloco> {
+    ler_com(texto, true)
+}
+
+/// "[texto](endereço)" vira "texto" e "![nome](arquivo)" vira "nome": o
+/// documento lê, não abre nada.
+fn sem_links(linha: &str) -> std::borrow::Cow<'_, str> {
+    if !linha.contains("](") {
+        return linha.into();
+    }
+    let mut saida = String::with_capacity(linha.len());
+    let mut resto = linha;
+    while let Some(abre) = resto.find('[') {
+        let (antes, depois) = resto.split_at(abre);
+        let imagem = antes.ends_with('!');
+        saida.push_str(if imagem { &antes[..antes.len() - 1] } else { antes });
+        let fecha = depois.find("](").and_then(|f| depois[f..].find(')').map(|p| (f, f + p)));
+        match fecha {
+            Some((f, fim)) if !depois[1..f].contains('[') => {
+                saida.push_str(&depois[1..f]);
+                resto = &depois[fim + 1..];
+            }
+            _ => {
+                if imagem {
+                    saida.push('!');
+                }
+                saida.push('[');
+                resto = &depois[1..];
+            }
+        }
+    }
+    saida.push_str(resto);
+    saida.into()
+}
+
+fn ler_com(texto: &str, documento: bool) -> Vec<Bloco> {
     let linhas: Vec<&str> = texto.lines().collect();
     let mut blocos = Vec::new();
     let mut i = 0;
@@ -68,14 +124,37 @@ pub fn ler(texto: &str) -> Vec<Bloco> {
         let sem_recuo = linha.trim_start();
         if sem_recuo.starts_with("```") {
             fechar(&mut paragrafo, &mut blocos);
+            let lingua = sem_recuo.trim_start_matches('`').trim().to_string();
             let mut codigo = Vec::new();
             i += 1;
             while i < linhas.len() && !linhas[i].trim_start().starts_with("```") {
                 codigo.push(linhas[i]);
                 i += 1;
             }
-            blocos.push(Bloco::Codigo(codigo.join("\n")));
+            if documento && lingua_de_diagrama(&lingua) {
+                blocos.push(Bloco::Diagrama { lingua: lingua.to_ascii_lowercase(), texto: codigo.join("\n") });
+            } else {
+                blocos.push(Bloco::Codigo(codigo.join("\n")));
+            }
             i += 1;
+            continue;
+        }
+        if documento && regra(sem_recuo) {
+            fechar(&mut paragrafo, &mut blocos);
+            blocos.push(Bloco::Regra);
+            i += 1;
+            continue;
+        }
+        if documento && (sem_recuo.starts_with("> ") || sem_recuo == ">") {
+            fechar(&mut paragrafo, &mut blocos);
+            let mut citacao = Vec::new();
+            while i < linhas.len() {
+                let l = linhas[i].trim_start();
+                let Some(resto) = l.strip_prefix("> ").or_else(|| (l == ">").then_some("")) else { break };
+                citacao.push(trechos(&sem_links(resto.trim_end())));
+                i += 1;
+            }
+            blocos.push(Bloco::Citacao(citacao));
             continue;
         }
         if sem_recuo.is_empty() {
@@ -86,9 +165,9 @@ pub fn ler(texto: &str) -> Vec<Bloco> {
             i += 1;
             continue;
         }
-        if let Some((nivel, resto)) = titulo(sem_recuo) {
+        if let Some((nivel, resto)) = titulo(sem_recuo, if documento { 6 } else { 3 }) {
             fechar(&mut paragrafo, &mut blocos);
-            blocos.push(Bloco::Titulo(nivel, trechos(resto)));
+            blocos.push(Bloco::Titulo(nivel, trechos(&sem_links(resto))));
             i += 1;
             continue;
         }
@@ -106,11 +185,16 @@ pub fn ler(texto: &str) -> Vec<Bloco> {
             fechar(&mut paragrafo, &mut blocos);
             let recuo = linha.len() - sem_recuo.len();
             let nivel = (recuo / 2).min(4) as u8;
-            blocos.push(Bloco::Item { nivel, marcador, trechos: trechos(resto) });
+            let resto = if documento { sem_links(resto) } else { resto.into() };
+            blocos.push(Bloco::Item { nivel, marcador, trechos: trechos(&resto) });
             i += 1;
             continue;
         }
-        paragrafo.push(trechos(linha.trim_end()));
+        if documento {
+            paragrafo.push(trechos(&sem_links(linha.trim())));
+        } else {
+            paragrafo.push(trechos(linha.trim_end()));
+        }
         i += 1;
     }
     fechar(&mut paragrafo, &mut blocos);
@@ -120,9 +204,15 @@ pub fn ler(texto: &str) -> Vec<Bloco> {
     blocos
 }
 
-fn titulo(linha: &str) -> Option<(u8, &str)> {
+/// "---", "***" ou "___" (três ou mais, com espaços no meio).
+fn regra(linha: &str) -> bool {
+    let sem_espaco: String = linha.chars().filter(|c| !c.is_whitespace()).collect();
+    sem_espaco.len() >= 3 && ['-', '*', '_'].iter().any(|m| sem_espaco.chars().all(|c| c == *m))
+}
+
+fn titulo(linha: &str, maximo: usize) -> Option<(u8, &str)> {
     let hashes = linha.chars().take_while(|c| *c == '#').count();
-    if !(1..=3).contains(&hashes) {
+    if !(1..=maximo).contains(&hashes) {
         return None;
     }
     let resto = &linha[hashes..];
@@ -254,6 +344,22 @@ mod testes {
 
     fn t(texto: &str) -> Trecho {
         Trecho { texto: texto.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn documento_com_citacao_regra_diagrama_e_links() {
+        let b = ler_documento(
+            "#### Quatro\n> dito\n> por alguém\n\n---\n```mermaid\nflowchart LR\n  A --> B\n```\nVeja [o guia](docs/guia.md) e ![logo](logo.png).",
+        );
+        assert_eq!(b[0], Bloco::Titulo(4, vec![t("Quatro")]));
+        assert_eq!(b[1], Bloco::Citacao(vec![vec![t("dito")], vec![t("por alguém")]]));
+        assert_eq!(b[3], Bloco::Regra);
+        assert_eq!(b[4], Bloco::Diagrama { lingua: "mermaid".into(), texto: "flowchart LR\n  A --> B".into() });
+        assert_eq!(b[5], Bloco::Paragrafo(vec![vec![t("Veja o guia e logo.")]]));
+        // A nota continua como era: nada disso é reconhecido.
+        assert!(matches!(&ler("> dito")[0], Bloco::Paragrafo(_)));
+        assert!(matches!(&ler("```mermaid\nA\n```")[0], Bloco::Codigo(_)));
+        assert_eq!(sem_links("[sem fim"), "[sem fim");
     }
 
     #[test]
