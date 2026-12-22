@@ -4,11 +4,14 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e as
 
 ## [Não lançado]
 
+### Adicionado
+
+- **Clicar no texto para editar:** no terminal do Claude Code, clicar em qualquer ponto do texto que você está digitando leva o cursor até ali, em qualquer linha dele, sem andar com as setas. Vale no modo comum e no de tela cheia do Claude Code. Arrastar, dois e três cliques continuam selecionando. Na caixa de mensagem da Colmeia, o clique no texto também não movia o cursor, e agora move.
+
 ## [0.6.0] · 22/12/2026
 
 ### Adicionado
 
-- **Clicar no texto para editar:** no terminal do Claude Code, clicar em qualquer ponto do texto que você está digitando leva o cursor até ali, em qualquer linha dele, sem andar com as setas. Vale no modo comum e no de tela cheia do Claude Code. Arrastar, dois e três cliques continuam selecionando. Na caixa de mensagem da Colmeia, o clique no texto também não movia o cursor, e agora move.
 - **O plano do agente fácil de ler:** quando o Claude Code escreve um plano, a aba Terminal ganha o seletor Terminal, Plano e Dividida (ou Ctrl+Shift+R). O plano aparece como um documento, com títulos, listas, tabelas e código formatados, o índice ao lado, o Aa da leitura (tema, letra e largura) e Copiar, e acompanha as mudanças que o agente faz nele. A caixa de mensagem continua embaixo, para comentar enquanto você lê. No núcleo, `GET /v1/agentes/{id}/plano`.
 - **Terminal em tela cheia:** na aba Terminal da tarefa, o botão "Tela cheia" ou o F11 deixa só o terminal e a caixa de mensagem na tela inteira, sem a barra lateral, o cabeçalho e as abas. Em cima, uma faixa fina mostra a tarefa e o estado do agente, com as setas que passam para a anterior e a próxima tarefa com agente (as mesmas do Alt+← e Alt+→) sem sair da tela cheia. F11, Ctrl+Esc ou "Sair da tela cheia" voltam.
 
