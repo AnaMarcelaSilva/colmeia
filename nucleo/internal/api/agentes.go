@@ -525,6 +525,11 @@ func (s *Servidor) abrirTerminal(ctx context.Context, a dados.Agente, tamanho te
 		if _, err := s.Banco.AtualizarTarefa(ctx, contexto.TarefaID, dados.Mudanca{Coluna: &trabalhando}, dados.OrigemAutomatica); err != nil {
 			log.Printf("tarefa %d: mudança automática de coluna: %v", contexto.TarefaID, err)
 		}
+		// O agente pode ter se calado antes de a tarefa entrar em andamento:
+		// o aviso dele achou a tarefa ainda no Backlog e não se repete.
+		if estado, _, _ := sessao.Estado(); estado == terminal.Aguardando {
+			s.regraDeColuna(ctx, contexto, estado)
+		}
 	}
 	return nil
 }

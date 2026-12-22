@@ -1,7 +1,7 @@
 //! Um terminal de agente: a conexão com o núcleo roda numa thread própria,
 //! o alacritty_terminal interpreta a saída e o egui desenha a grade.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
@@ -21,6 +21,7 @@ use tungstenite::Message;
 use crate::copiar::{self, Destaques};
 use crate::tema::{self, cores};
 use crate::terminal_clique;
+use crate::terminal_selecao::Edicao;
 
 /// O que separa as palavras no clique duplo.
 const SEPARADORES: &str = ",│`|\"' ()[]{}<>\t";
@@ -63,6 +64,8 @@ pub struct TerminalAgente {
     independente: bool,
     /// Os trechos da conversa que se copiam com um clique.
     destaques: Destaques,
+    /// A seleção na caixa de texto do Claude Code, que se edita.
+    edicao: RefCell<Edicao>,
 }
 
 /// Tamanho do terminal em foco (colunas << 16 | linhas), ou 0 enquanto nenhum
@@ -158,6 +161,7 @@ impl TerminalAgente {
             bytes,
             independente,
             destaques: Destaques::default(),
+            edicao: RefCell::default(),
         }
     }
 
@@ -326,9 +330,12 @@ impl TerminalAgente {
         // simples no texto que está sendo digitado vai, e leva o cursor até ali.
         let deslocamento = term.grid().display_offset();
         let celula = |pos| celula_em(pos, rect, letra, self.tamanho, deslocamento);
+        let mut edicao = self.edicao.borrow_mut();
+        edicao.manter(&mut term, ui.input(|i| i.time));
         if resposta.drag_started() {
             if let Some(pos) = ui.input(|i| i.pointer.press_origin()) {
                 let (ponto, lado) = celula(pos);
+                edicao.comecar_arrasto(&term, ponto);
                 term.selection = Some(Selection::new(SelectionType::Simple, ponto, lado));
             }
         } else if resposta.triple_clicked() || resposta.double_clicked() {
@@ -336,10 +343,14 @@ impl TerminalAgente {
             if let Some(pos) = resposta.interact_pointer_pos() {
                 let (ponto, lado) = celula(pos);
                 term.selection = Some(Selection::new(tipo, ponto, lado));
+                edicao.marcar(&term);
             }
-        } else if resposta.clicked() {
-            term.selection = None;
+        } else if resposta.clicked_by(egui::PointerButton::Primary) {
+            // Não `clicked()`: o egui também conta como clique o Espaço e o Enter
+            // no que tem o foco, e digitar um espaço largaria a seleção.
+            edicao.largar(&mut term);
             if em_foco
+                && !edicao.ocupada()
                 && ui.input(|i| i.modifiers.is_none())
                 && let Some(pos) = resposta.interact_pointer_pos()
                 && let Some(seq) = terminal_clique::mover_cursor(&term, celula(pos).0)
@@ -348,10 +359,20 @@ impl TerminalAgente {
             }
         }
         if resposta.dragged()
-            && let (Some(selecao), Some(pos)) = (term.selection.as_mut(), resposta.interact_pointer_pos())
+            && let Some(pos) = resposta.interact_pointer_pos()
         {
             let (ponto, lado) = celula(pos);
-            selecao.update(ponto, lado);
+            let (ponto, lado) = edicao.prender(&term, ponto, lado);
+            if let Some(selecao) = term.selection.as_mut() {
+                selecao.update(ponto, lado);
+                edicao.marcar(&term);
+            }
+        }
+        if edicao.ocupada() {
+            if let Some(seq) = edicao.avancar(&term, ui.input(|i| i.time)) {
+                self.mandar(ParaNucleo::Digitacao(seq));
+            }
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(40));
         }
         if resposta.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
@@ -367,7 +388,7 @@ impl TerminalAgente {
             // Tab, setas e Esc vão para o terminal em vez de mover o foco da tela.
             let filtro = egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true };
             ui.memory_mut(|m| m.set_focus_lock_filter(resposta.id, filtro));
-            self.ler_teclado(ui, &mut term);
+            self.ler_teclado(ui, &mut term, &mut edicao);
         }
 
         // Os trechos que se copiam: a moldura vai por baixo do texto.
@@ -382,6 +403,8 @@ impl TerminalAgente {
         }
 
         // Uma linha de texto por linha da tela, juntando trechos da mesma cor.
+        // O recuo da caixa do Claude Code não faz parte do texto selecionado nela.
+        let recuo = if edicao.editavel(&term) { terminal_clique::RECUO } else { 0 };
         let conteudo = term.renderable_content();
         let deslocamento = conteudo.display_offset as i32;
         let mut trabalho = LayoutJob::default();
@@ -407,7 +430,7 @@ impl TerminalAgente {
             if celula.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
                 continue;
             }
-            if selecao.is_some_and(|s| s.contains(celula.point)) {
+            if celula.point.column.0 >= recuo && selecao.is_some_and(|s| s.contains(celula.point)) {
                 let largura = if celula.flags.contains(Flags::WIDE_CHAR) { 2.0 } else { 1.0 };
                 let pos = rect.min + egui::vec2(margem + celula.point.column.0 as f32 * letra.x, margem + linha as f32 * letra.y);
                 pintor.rect_filled(egui::Rect::from_min_size(pos, egui::vec2(letra.x * largura, letra.y)), 0.0, fundo_selecao);
@@ -442,9 +465,22 @@ impl TerminalAgente {
             }
         }
         resposta.context_menu(|ui| {
-            let texto = term.selection_to_string().filter(|t| !t.is_empty());
+            let texto = texto_selecionado(&term, &edicao);
             if ui.add_enabled(texto.is_some(), egui::Button::new("Copiar")).clicked() {
                 ui.ctx().copy_text(texto.unwrap_or_default());
+                ui.close();
+            }
+            // Só na caixa de texto do Claude Code.
+            if edicao.recortavel(&term) && ui.button("Recortar").clicked() {
+                ui.ctx().copy_text(edicao.copiar(&term).unwrap_or_default());
+                if let Some(seq) = edicao.apagar(&mut term, ui.input(|i| i.time)) {
+                    self.mandar(ParaNucleo::Digitacao(seq));
+                }
+                ui.close();
+            }
+            if edicao.pode_selecionar_tudo(&term) && ui.add(egui::Button::new("Selecionar tudo").shortcut_text("Ctrl+Shift+A")).clicked() {
+                edicao.selecionar_tudo(&mut term);
+                ui.memory_mut(|m| m.request_focus(resposta.id));
                 ui.close();
             }
         });
@@ -453,11 +489,16 @@ impl TerminalAgente {
 
     /// Lê o teclado da tela. Recebe o terminal já travado por quem chama, porque
     /// o Mutex não pode ser travado duas vezes pela mesma thread.
-    fn ler_teclado(&self, ui: &egui::Ui, term: &mut Term<Ouvinte>) {
+    fn ler_teclado(&self, ui: &egui::Ui, term: &mut Term<Ouvinte>, edicao: &mut Edicao) {
         let cursor_de_aplicacao = term.mode().contains(TermMode::APP_CURSOR);
         let mut saida = Vec::new();
         let mut rolar: Option<Scroll> = None;
         let mut copiar = None;
+        // As teclas que selecionam andam com o cursor e deixam a seleção.
+        let mut selecionou = false;
+        // O que edita a seleção sai já, depois do que foi digitado antes: o que
+        // vier em seguida pode ter de esperar por ele.
+        let ja = |saida: &mut Vec<u8>, seq: Vec<u8>| self.mandar(ParaNucleo::Digitacao([std::mem::take(saida), seq].concat()));
         ui.input(|i| {
             // Alt + tecla chega como texto; no terminal vira ESC antes da letra.
             let alt = i.modifiers.alt && !i.modifiers.ctrl;
@@ -466,21 +507,33 @@ impl TerminalAgente {
                     egui::Event::Text(t) => {
                         if alt {
                             saida.push(0x1b);
+                        } else if let Some(seq) = edicao.apagar(term, i.time) {
+                            // Digitar por cima da seleção na caixa troca o texto.
+                            ja(&mut saida, seq);
                         }
                         saida.extend_from_slice(t.as_bytes());
                     }
                     egui::Event::Paste(t) => {
                         self.colou_texto_em.set(i.time);
+                        if let Some(seq) = edicao.apagar(term, i.time) {
+                            ja(&mut saida, seq);
+                        }
                         saida.extend_from_slice(&colagem(t));
                     }
                     // O egui transforma Ctrl+C e Ctrl+X em copiar e recortar. Com algo
                     // selecionado, Ctrl+C (ou Ctrl+Shift+C) copia; sem seleção, eles são
                     // os de sempre no terminal (interromper, e o Ctrl+X dos editores).
-                    egui::Event::Copy => match term.selection_to_string().filter(|t| !t.is_empty()) {
+                    egui::Event::Copy => match texto_selecionado(term, edicao) {
                         Some(texto) => copiar = Some(texto),
                         None if !i.modifiers.shift => saida.push(0x03),
                         None => {}
                     },
+                    egui::Event::Cut if edicao.recortavel(term) => {
+                        copiar = edicao.copiar(term);
+                        ja(&mut saida, edicao.apagar(term, i.time).unwrap_or_default());
+                    }
+                    // Com linhas fora da tela, recortar perderia parte do texto.
+                    egui::Event::Cut if edicao.editavel(term) => {}
                     egui::Event::Cut => saida.push(0x18),
                     // Ctrl+V sem texto na área de transferência (uma imagem, por exemplo):
                     // o egui não avisa a colagem, só a tecla solta. O Ctrl+V vai para o
@@ -493,8 +546,20 @@ impl TerminalAgente {
                         match key {
                             egui::Key::PageUp if modifiers.shift && !modifiers.ctrl => rolar = Some(Scroll::PageUp),
                             egui::Key::PageDown if modifiers.shift && !modifiers.ctrl => rolar = Some(Scroll::PageDown),
+                            egui::Key::A if modifiers.ctrl && modifiers.shift => selecionou |= edicao.selecionar_tudo(term),
+                            // Ctrl+Z não vai para o programa (veja `sequencia`); na caixa do
+                            // Claude Code ele desfaz, pelo Ctrl+_ que é o desfazer dele.
+                            egui::Key::Z if modifiers.ctrl && !modifiers.shift && !modifiers.alt && Edicao::na_caixa(term) => saida.push(0x1f),
+                            egui::Key::Backspace | egui::Key::Delete if edicao.editavel(term) => {
+                                if let Some(seq) = edicao.apagar(term, i.time) {
+                                    ja(&mut saida, seq);
+                                }
+                            }
                             _ => {
-                                if let Some(seq) = sequencia(*key, *modifiers, cursor_de_aplicacao) {
+                                if let Some(seq) = edicao.tecla(term, *key, *modifiers) {
+                                    selecionou = true;
+                                    ja(&mut saida, seq);
+                                } else if let Some(seq) = sequencia(*key, *modifiers, cursor_de_aplicacao) {
                                     saida.extend_from_slice(&seq);
                                 }
                             }
@@ -509,14 +574,24 @@ impl TerminalAgente {
         }
         if let Some(texto) = copiar {
             ui.ctx().copy_text(texto);
-            term.selection = None;
+            edicao.largar(term);
+        }
+        if selecionou {
+            term.scroll_display(Scroll::Bottom);
         }
         if !saida.is_empty() {
-            term.selection = None;
+            edicao.largar(term);
             term.scroll_display(Scroll::Bottom);
-            self.mandar(ParaNucleo::Digitacao(saida));
+            if let Some(saida) = edicao.enfileirar(saida) {
+                self.mandar(ParaNucleo::Digitacao(saida));
+            }
         }
     }
+}
+
+/// O texto selecionado: na caixa do Claude Code, sem o recuo dela.
+fn texto_selecionado(term: &Term<Ouvinte>, edicao: &Edicao) -> Option<String> {
+    edicao.copiar(term).or_else(|| term.selection_to_string()).filter(|t| !t.is_empty())
 }
 
 /// O texto de cada linha que está na tela, contando a rolagem.

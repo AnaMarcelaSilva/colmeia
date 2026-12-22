@@ -148,6 +148,16 @@ func (s *Sessao) AoTerminar(f func(saida Saida, pelaColmeia string)) {
 	s.aoTerminar = f
 }
 
+// definirAviso troca quem recebe as mudanças. O timer do silêncio já corre e
+// lê o aviso com a trava da atividade.
+func (s *Sessao) definirAviso(f func(Mudanca)) {
+	if s.atividade != nil {
+		s.atividade.mu.Lock()
+		defer s.atividade.mu.Unlock()
+	}
+	s.aoMudar = f
+}
+
 func (s *Sessao) avisar(m Mudanca) {
 	if s.aoMudar != nil {
 		s.aoMudar(m)
@@ -533,7 +543,7 @@ func (g *Gerente) Adicionar(s *Sessao) {
 		antiga.fecharPor(PelaRemocao)
 	}
 	if ao != nil {
-		s.aoMudar = func(m Mudanca) { ao(s.ID, m) }
+		s.definirAviso(func(m Mudanca) { ao(s.ID, m) })
 	}
 	if s.atividade != nil {
 		s.avisar(Mudanca{Tipo: "iniciou", Estado: "trabalhando", Desde: time.Now()})

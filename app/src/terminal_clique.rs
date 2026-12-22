@@ -3,22 +3,33 @@
 //! pede o mouse e o clique vai para ele; no modo comum, o clique vira as
 //! setas que levariam o cursor da célula de agora até a clicada.
 
+use std::ops::RangeInclusive;
+
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line, Point};
-use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::{Term, TermMode};
 
 /// As duas primeiras colunas da caixa são o sinal (❯ ou !) e um espaço.
-const RECUO: usize = 2;
+pub const RECUO: usize = 2;
 /// Até onde procurar as réguas da caixa, a partir do cursor.
 const MAX_LINHAS: i32 = 500;
 
 /// As linhas do texto na caixa do Claude Code, entre as duas réguas.
-struct Caixa {
+pub struct Caixa {
     primeira: i32,
     ultima: i32,
     /// O sinal da primeira linha; `None` quando ela rolou para fora da caixa.
     sinal: Option<char>,
+    /// Quantas linhas as réguas dizem que rolaram para fora ("↑ 34 more").
+    pub escondidas: usize,
+}
+
+impl Caixa {
+    /// As linhas do texto que estão na tela.
+    pub fn linhas(&self) -> RangeInclusive<i32> {
+        self.primeira.max(0)..=self.ultima
+    }
 }
 
 /// O que mandar ao programa para o cursor ir até `alvo`, ou `None` quando o
@@ -27,7 +38,7 @@ struct Caixa {
 pub fn mover_cursor<T>(term: &Term<T>, alvo: Point) -> Option<Vec<u8>> {
     let cursor = term.grid().cursor.point;
     let caixa = achar_caixa(term, cursor.line.0)?;
-    if !(caixa.primeira.max(0)..=caixa.ultima).contains(&alvo.line.0) {
+    if !caixa.linhas().contains(&alvo.line.0) {
         return None;
     }
     let modo = *term.mode();
@@ -35,13 +46,17 @@ pub fn mover_cursor<T>(term: &Term<T>, alvo: Point) -> Option<Vec<u8>> {
         return Some(clique((alvo.column.0 + 1, alvo.line.0 as usize + 1), modo.contains(TermMode::SGR_MOUSE)));
     }
     caixa.sinal?;
-    let setas = setas_ate(term, &caixa, cursor, alvo);
-    let prefixo: &[u8] = if modo.contains(TermMode::APP_CURSOR) { b"\x1bO" } else { b"\x1b[" };
-    let bytes: Vec<u8> = setas.iter().flat_map(|(letra, vezes)| [prefixo, &[*letra]].concat().repeat(*vezes)).collect();
+    let bytes = sequencia_das_setas(term, &setas_ate(term, &caixa, cursor, parada_em(term, alvo)));
     (!bytes.is_empty()).then_some(bytes)
 }
 
-fn achar_caixa<T>(term: &Term<T>, cursor: i32) -> Option<Caixa> {
+/// As setas (a letra e quantas vezes) como o programa as espera.
+pub fn sequencia_das_setas<T>(term: &Term<T>, setas: &[(u8, usize)]) -> Vec<u8> {
+    let prefixo: &[u8] = if term.mode().contains(TermMode::APP_CURSOR) { b"\x1bO" } else { b"\x1b[" };
+    setas.iter().flat_map(|(letra, vezes)| [prefixo, &[*letra]].concat().repeat(*vezes)).collect()
+}
+
+pub fn achar_caixa<T>(term: &Term<T>, cursor: i32) -> Option<Caixa> {
     let grid = term.grid();
     if grid.columns() <= RECUO {
         return None;
@@ -71,37 +86,27 @@ fn achar_caixa<T>(term: &Term<T>, cursor: i32) -> Option<Caixa> {
             return None;
         }
     }
-    (ultima < fundo).then_some(Caixa { primeira, ultima, sinal })
+    let escondidas = [primeira - 1, ultima + 1].into_iter().filter(|l| *l <= fundo).map(|l| linhas_fora(term, l)).sum();
+    (ultima < fundo).then_some(Caixa { primeira, ultima, sinal, escondidas })
+}
+
+/// O número de "─── ↑ 34 more ───", ou 0 numa régua comum.
+fn linhas_fora<T>(term: &Term<T>, regua: i32) -> usize {
+    let texto: String = term.grid()[Line(regua)].into_iter().map(|c| c.c).collect();
+    let palavras: Vec<&str> = texto.split_whitespace().collect();
+    palavras.windows(3).find(|p| matches!(p[0], "↑" | "↓") && p[2] == "more").and_then(|p| p[1].parse().ok()).unwrap_or(0)
 }
 
 /// As setas do cursor até o alvo: a letra da sequência e quantas vezes.
-fn setas_ate<T>(term: &Term<T>, caixa: &Caixa, cursor: Point, alvo: Point) -> Vec<(u8, usize)> {
-    let linha = |l: i32| paradas(term, l, if l == cursor.line.0 { cursor.column.0 } else { 0 });
+pub fn setas_ate<T>(term: &Term<T>, caixa: &Caixa, cursor: Point, alvo: Point) -> Vec<(u8, usize)> {
     let (de, ate) = (cursor.line.0, alvo.line.0);
-    let na_linha_de = linha(de);
-    let antes = na_linha_de.iter().filter(|c| **c < cursor.column.0).count();
-    let na_linha_alvo = linha(ate);
-    // A última parada até a célula clicada; depois do fim do texto, o fim.
-    let ate_o_alvo = na_linha_alvo.iter().filter(|c| **c <= alvo.column.0).count().saturating_sub(1);
-
-    let na_horizontal = |passos: isize| if passos < 0 { (b'D', passos.unsigned_abs()) } else { (b'C', passos as usize) };
-    if de == ate {
-        return vec![na_horizontal(ate_o_alvo as isize - antes as isize)];
-    }
-    if lista_aberta(term, caixa, cursor) {
+    if de == ate || lista_aberta(term, caixa, cursor) {
         // Com a lista de arquivos ou de comandos aberta, ↑ e ↓ andam nela: o
-        // caminho é todo de lado, e passar de uma linha para a outra vale um
-        // passo (o espaço ou a quebra), menos na palavra cortada na borda.
-        let cheia = term.grid().columns() - RECUO;
-        let entre: usize = (de.min(ate)..de.max(ate))
-            .map(|l| {
-                let p = linha(l);
-                p.len() - usize::from(p.last().is_some_and(|fim| *fim >= cheia))
-            })
-            .sum();
-        let entre = if ate < de { -(entre as isize) } else { entre as isize };
-        return vec![na_horizontal(entre + ate_o_alvo as isize - antes as isize)];
+        // caminho é todo de lado.
+        let passos = passos_de_lado(term, cursor, alvo);
+        return vec![(if passos < 0 { b'D' } else { b'C' }, passos.unsigned_abs())];
     }
+    let (antes, ate_o_alvo) = (indice(term, cursor), indice(term, alvo));
     // Primeiro o começo da linha: dali, ↑ e ↓ caem sempre no começo da outra,
     // sem depender do tamanho dela nem das letras largas. Nunca uma ← a mais:
     // no começo do texto ela abre os agentes do Claude Code.
@@ -109,22 +114,53 @@ fn setas_ate<T>(term: &Term<T>, caixa: &Caixa, cursor: Point, alvo: Point) -> Ve
     vec![(b'D', antes), (vertical, de.abs_diff(ate) as usize), (b'C', ate_o_alvo)]
 }
 
+/// Quantas paradas há na linha antes da que fica no ponto (ou logo antes dele).
+fn indice<T>(term: &Term<T>, ponto: Point) -> usize {
+    let p = paradas(term, ponto.line.0);
+    // Depois do fim que a grade mostra só há espaços, um por coluna.
+    let depois = p.last().map_or(0, |fim| ponto.column.0.saturating_sub(*fim));
+    p.iter().filter(|c| **c <= ponto.column.0).count().saturating_sub(1) + depois
+}
+
+/// A última parada até a célula; antes do texto, a primeira.
+pub fn parada_em<T>(term: &Term<T>, ponto: Point) -> Point {
+    let p = paradas(term, ponto.line.0);
+    let coluna = p.iter().rev().find(|c| **c <= ponto.column.0).unwrap_or(&p[0]);
+    Point::new(ponto.line, Column(*coluna))
+}
+
+/// Quantas → (ou ←, se negativo) levam de um ponto ao outro. Passar de uma
+/// linha para a outra vale um passo (o espaço ou a quebra), menos na palavra
+/// cortada na borda. Entre linhas é uma estimativa: a tela não mostra os
+/// espaços no fim delas.
+pub fn passos_de_lado<T>(term: &Term<T>, de: Point, ate: Point) -> isize {
+    let cheia = term.grid().columns() - RECUO;
+    let (a, b) = (de.line.0.min(ate.line.0), de.line.0.max(ate.line.0));
+    let entre: usize = (a..b)
+        .map(|l| {
+            let p = paradas(term, l);
+            p.len() - usize::from(p.last().is_some_and(|fim| *fim >= cheia))
+        })
+        .sum();
+    let entre = if ate.line < de.line { -(entre as isize) } else { entre as isize };
+    entre + indice(term, ate) as isize - indice(term, de) as isize
+}
+
 /// As colunas em que o cursor para numa linha, com o fim do texto por último.
-/// `minimo` é até onde a linha vai com certeza: os espaços no fim dela não
-/// aparecem na grade, mas o cursor pode estar depois deles.
-fn paradas<T>(term: &Term<T>, linha: i32, minimo: usize) -> Vec<usize> {
+/// Os espaços no fim dela não aparecem na grade, mas o cursor pode estar
+/// depois deles: a linha vai pelo menos até ele.
+pub fn paradas<T>(term: &Term<T>, linha: i32) -> Vec<usize> {
     let grid = term.grid();
     let celulas = &grid[Line(linha)];
+    let cursor = grid.cursor.point;
+    let minimo = if cursor.line.0 == linha { cursor.column.0 } else { 0 };
     // O esmaecido é sugestão do Claude Code, não texto digitado.
     let escrita = |c: &usize| {
         let celula = &celulas[Column(*c)];
         !celula.flags.contains(Flags::DIM) && (!celula.c.is_whitespace() || celula.flags.contains(Flags::WIDE_CHAR_SPACER))
     };
     let fim = (RECUO..grid.columns()).rev().find(escrita).map_or(RECUO, |c| c + 1).max(minimo);
-    let letras: Vec<(usize, char)> = (RECUO..fim)
-        .filter(|c| !celulas[Column(*c)].flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER))
-        .map(|c| (c, celulas[Column(c)].c))
-        .collect();
+    let letras: Vec<(usize, char)> = (RECUO..fim).filter(|c| !metade(&celulas[Column(*c)])).map(|c| (c, celulas[Column(c)].c)).collect();
     let mut saida = Vec::with_capacity(letras.len() + 1);
     let mut i = 0;
     while i < letras.len() {
@@ -133,6 +169,11 @@ fn paradas<T>(term: &Term<T>, linha: i32, minimo: usize) -> Vec<usize> {
     }
     saida.push(fim);
     saida
+}
+
+/// A célula é só a sobra de uma letra larga.
+pub fn metade(celula: &Cell) -> bool {
+    celula.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
 }
 
 /// Quantas letras tem a etiqueta que começa aqui, se houver uma: o Claude Code
@@ -147,13 +188,28 @@ fn etiqueta(letras: &[(usize, char)]) -> Option<usize> {
     (texto.starts_with("[Pasted text #") || texto.starts_with("[Image #")).then_some(tamanho)
 }
 
-/// O cursor está numa menção de arquivo (@), num comando (/) ou no modo shell
-/// (!), quando o Claude Code pode estar com a lista de sugestões aberta.
+/// A lista de sugestões do Claude Code pode estar aberta: o cursor está numa
+/// menção de arquivo (@), num comando (/) ou no modo shell (!), ou a lista
+/// aparece encostada na caixa. Ela continua aberta um pouco depois de o cursor
+/// sair da menção.
 fn lista_aberta<T>(term: &Term<T>, caixa: &Caixa, cursor: Point) -> bool {
     let grid = term.grid();
-    let ate_o_cursor: String = (RECUO..cursor.column.0).map(|c| grid[cursor.line][Column(c)].c).collect();
+    let ate_o_cursor: String = (RECUO..cursor.column.0.min(grid.columns())).map(|c| grid[cursor.line][Column(c)].c).collect();
     let palavra = ate_o_cursor.rsplit(char::is_whitespace).next().unwrap_or_default();
-    caixa.sinal == Some('!') || palavra.starts_with(['@', '/']) || grid[Line(caixa.primeira)][Column(RECUO)].c == '/'
+    // Em tela cheia ela fica acima da caixa; no modo comum, embaixo.
+    let sugestao = |l: i32| {
+        if l < grid.topmost_line().0 || l > grid.bottommost_line().0 {
+            return false;
+        }
+        let texto: String = grid[Line(l)].into_iter().map(|c| c.c).collect();
+        let item = texto.trim_start_matches(|c: char| c.is_whitespace() || c == '❯');
+        texto.starts_with("  ") && item.starts_with(['+', '*', '/', '@'])
+    };
+    caixa.sinal == Some('!')
+        || palavra.starts_with(['@', '/'])
+        || grid[Line(caixa.primeira)][Column(RECUO)].c == '/'
+        || sugestao(caixa.primeira - 2)
+        || sugestao(caixa.ultima + 2)
 }
 
 /// Apertar e soltar o botão esquerdo na célula (contada a partir de 1).
@@ -167,7 +223,7 @@ fn clique((coluna, linha): (usize, usize), sgr: bool) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod testes {
+pub mod testes {
     use super::*;
     use alacritty_terminal::event::VoidListener;
     use alacritty_terminal::term::Config;
@@ -177,14 +233,14 @@ mod testes {
     const REGUA: &str = "────────────────────────────────────────";
 
     /// Uma tela de 40 colunas com a caixa e o cursor em (linha, coluna), de 0.
-    fn tela(antes: &str, caixa: &[&str], (linha, coluna): (usize, usize)) -> Term<VoidListener> {
+    pub fn tela(antes: &str, caixa: &[&str], (linha, coluna): (usize, usize)) -> Term<VoidListener> {
         let mut term = Term::new(Config::default(), &TermSize::new(40, 12), VoidListener);
         let texto = format!("{antes}resposta do agente\r\n{REGUA}\r\n{}\r\n{REGUA}\r\n  auto mode on\x1b[{};{}H", caixa.join("\r\n"), linha + 1, coluna + 1);
         Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::new().advance(&mut term, texto.as_bytes());
         term
     }
 
-    fn em(linha: i32, coluna: usize) -> Point {
+    pub fn em(linha: i32, coluna: usize) -> Point {
         Point::new(Line(linha), Column(coluna))
     }
 
@@ -236,6 +292,11 @@ mod testes {
     fn com_a_lista_aberta_so_anda_de_lado() {
         let t = tela("", &["❯ primeira linha", "  veja @arq"], (3, 11));
         assert_eq!(setas(&t, em(2, 5)), "21D");
+        // O cursor já saiu da menção: ↑ só volta quando a lista sai da tela.
+        let t = tela("", &["❯ primeira linha", "  veja @arq"], (3, 2));
+        assert_eq!(setas(&t, em(2, 5)), "1A 3C");
+        let t = tela("", &["❯ primeira linha", "  veja @arq", "────", "    + arquivo.txt"], (3, 2));
+        assert_eq!(setas(&t, em(2, 5)), "12D");
         // A palavra cortada na borda não tem espaço no meio.
         let cheia = format!("❯ {}", "x".repeat(36));
         let t = tela("", &[&cheia, "  xx @a"], (3, 7));
@@ -271,6 +332,9 @@ mod testes {
         // Com o começo do texto rolado para fora da caixa, também.
         let t = tela(mouse, &["  linha 35", "  linha 36"], (3, 10));
         assert!(mover_cursor(&t, em(2, 4)).is_some());
+        let regua = "─── ↑ 34 more ──────────────────────────";
+        let t = tela(mouse, &["  linha 1", regua, "  linha 35"], (4, 10));
+        assert_eq!(achar_caixa(&t, 4).unwrap().escondidas, 34);
         let t = tela("\x1b[?1000h", &["❯ oi"], (2, 4));
         assert_eq!(mover_cursor(&t, em(2, 2)).unwrap(), b"\x1b[M \x23\x23\x1b[M\x23\x23\x23");
     }
