@@ -152,6 +152,8 @@ Os atalhos próprios da Colmeia usam **Ctrl+Shift+letra** e não são repassados
 | Ctrl+Shift+E / Ctrl+Shift+Q | Arquivos / lousa da tarefa |
 | Ctrl+Shift+M (segurar) | Com o ditado ligado, ouve enquanto você segura e põe o texto na caixa de mensagem |
 | Ctrl+1 … Ctrl+6 | Abas da tarefa |
+| Alt+↓ / Alt+↑ | Na tarefa, o próximo / o anterior terminal dela (com ou sem foco no terminal) |
+| Alt+→ / Alt+← | A próxima / a anterior tarefa com agente, na ordem da barra lateral |
 | Ctrl+P / Ctrl+Shift+F | Na aba Arquivos, busca pelo nome / pelo texto |
 | Ctrl+Esc | Sai da tarefa e volta para onde você estava |
 | Enter, Shift+Enter ou Ctrl+Enter, ↑ ↓ | Na caixa de mensagem, envia, quebra a linha e navega pelas mensagens anteriores |

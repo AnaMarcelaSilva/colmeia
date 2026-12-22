@@ -616,7 +616,16 @@ fn base_e_altura(pintor: &Painter, fonte: FontId) -> (f32, f32) {
 const RESPIRO_CODIGO: f32 = 3.0;
 
 #[allow(clippy::too_many_arguments)]
-fn job(pintor: &Painter, trechos: &[Trecho], tamanho: f32, forte_base: bool, cor: Color32, zt: f32, largura: f32, entrelinha: Option<f32>) -> LayoutJob {
+pub(crate) fn job(
+    pintor: &Painter,
+    trechos: &[Trecho],
+    tamanho: f32,
+    forte_base: bool,
+    cor: Color32,
+    zt: f32,
+    largura: f32,
+    entrelinha: Option<f32>,
+) -> LayoutJob {
     let mut j = LayoutJob { wrap: TextWrapping { max_width: largura.max(8.0), ..Default::default() }, ..Default::default() };
     if trechos.is_empty() {
         j.append(" ", 0.0, TextFormat::simple(FontId::proportional(tamanho), cor));
@@ -731,7 +740,7 @@ pub fn pintar_pecas(pintor: &Painter, origem: Vec2, pecas: &[Peca], cor_texto: C
 }
 
 /// A galeria do texto e, antes dela, os fundos do código na linha.
-fn texto_com_codigo(pecas: &mut Vec<Peca>, g: Arc<Galley>, pos: Vec2, letra: f32, titulo: bool, t: &Tinta, zt: f32) {
+pub(crate) fn texto_com_codigo(pecas: &mut Vec<Peca>, g: Arc<Galley>, pos: Vec2, letra: f32, titulo: bool, t: &Tinta, zt: f32) {
     pecas.extend(fundos_do_codigo(&g, pos, t.recuo, zt));
     pecas.push(Peca::Texto { pos, galeria: g, letra, titulo });
 }
@@ -810,6 +819,28 @@ pub fn compor_markdown(pintor: &Painter, blocos: &[Bloco], t: Tinta, largura: f3
                 y = compor_tabela(pintor, &mut pecas, y, alinhamentos, cabecalho.as_ref(), linhas, t, largura, zt) + px(6.0);
             }
             Bloco::Vazio => y += px(8.0),
+            // Só os documentos têm estes (a lousa lê com `markdown::ler`):
+            // a citação como texto suave, a regra como linha, o diagrama como código.
+            Bloco::Citacao(linhas) => {
+                for linha in linhas {
+                    let g = pintor.layout_job(job(pintor, linha, px(14.0), false, t.secundaria, zt, largura, Some(px(14.0 * 1.35))));
+                    let altura = g.size().y;
+                    texto_com_codigo(&mut pecas, g, vec2(0.0, y), px(14.0), false, &t, zt);
+                    y += altura;
+                }
+                y += px(6.0);
+            }
+            Bloco::Regra => {
+                pecas.push(Peca::Linha { a: pos2(0.0, y + px(6.0)), b: pos2(largura, y + px(6.0)), cor: t.linha });
+                y += px(12.0);
+            }
+            Bloco::Diagrama { texto, .. } => {
+                let g = pintor.layout_job(LayoutJob::simple(texto.clone(), FontId::monospace(px(12.5)), t.texto, largura - px(16.0)));
+                let caixa = Rect::from_min_size(pos2(0.0, y), vec2(largura, g.size().y + px(12.0)));
+                pecas.push(Peca::Fundo { rect: caixa, cor: t.recuo, raio: canto(tema::RAIO_ETIQUETA as f32, zt) });
+                pecas.push(Peca::Texto { pos: vec2(px(8.0), y + px(6.0)), galeria: g, letra: px(12.5), titulo: false });
+                y += caixa.height() + px(6.0);
+            }
         }
         primeiro = false;
     }
@@ -817,7 +848,7 @@ pub fn compor_markdown(pintor: &Painter, blocos: &[Bloco], t: Tinta, largura: f3
 }
 
 #[allow(clippy::too_many_arguments)]
-fn compor_tabela(
+pub(crate) fn compor_tabela(
     pintor: &Painter,
     pecas: &mut Vec<Peca>,
     topo: f32,

@@ -799,3 +799,26 @@ func TestOpcoesDeVozDoPerfil(t *testing.T) {
 		t.Errorf("depois da migração: %+v %v", p.OpcoesVoz, err)
 	}
 }
+
+func TestPreferenciaDeLeitura(t *testing.T) {
+	b, _ := bancoDeTeste(t)
+	ctx := context.Background()
+	perfil, err := b.CriarPerfil(ctx, "Pessoal", "escuro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := b.Perfil(ctx, perfil.ID); p.Leitura != "" {
+		t.Errorf("leitura nova: %q", p.Leitura)
+	}
+	if err := b.DefinirLeitura(ctx, perfil.ID, "leitura;18;larga"); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := b.Perfil(ctx, perfil.ID); p.Leitura != "leitura;18;larga" {
+		t.Errorf("leitura gravada: %q", p.Leitura)
+	}
+	for _, ruim := range []string{"roxo;16;estreita", "app;40;estreita", "app;16", "app;16;meia"} {
+		if err := b.DefinirLeitura(ctx, perfil.ID, ruim); err == nil {
+			t.Errorf("%q deveria ser recusada", ruim)
+		}
+	}
+}

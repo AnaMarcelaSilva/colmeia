@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -34,6 +35,9 @@ type Perfil struct {
 	// Ditado: o microfone na caixa de mensagem das tarefas. Desligado por
 	// padrão; só liga com o modelo de voz baixado.
 	Ditado bool `json:"ditado"`
+	// Leitura: como a aba Arquivos mostra o texto lido, "tema;letra;largura"
+	// (veja LeituraValida). Vazio é o padrão: o tema do app, 16 e estreita.
+	Leitura string `json:"leitura"`
 	// Os comandos falados à abelha (veja OpcoesVoz). Tudo desligado por padrão.
 	OpcoesVoz
 }
@@ -83,11 +87,11 @@ var ModelosMascote = []string{"identidade", "antiga", "meio-termo", "favo", "zan
 const NomeMascotePadrao = "Colmeia"
 
 const colunasDoPerfil = `id, nome, tema, criado_em, aviso_captura, tempo_agentes, montador, mascote_modelo, mascote_nome, abelha_fixa, ditado,
-	voz_comandos, voz_abelha, voz_efeito, voz_nome, voz_sensibilidade, voz_ia, voz_modelo, voz_pausa`
+	voz_comandos, voz_abelha, voz_efeito, voz_nome, voz_sensibilidade, voz_ia, voz_modelo, voz_pausa, leitura`
 
 func (p *Perfil) campos() []any {
 	return []any{&p.ID, &p.Nome, &p.Tema, &p.CriadoEm, &p.AvisoCaptura, &p.TempoAgentes, &p.Montador, &p.MascoteModelo, &p.MascoteNome, &p.AbelhaFixa, &p.Ditado,
-		&p.Comandos, &p.Abelha, &p.Efeito, &p.OuvirNome, &p.Sensibilidade, &p.PerguntaIA, &p.Modelo, &p.PausaMs}
+		&p.Comandos, &p.Abelha, &p.Efeito, &p.OuvirNome, &p.Sensibilidade, &p.PerguntaIA, &p.Modelo, &p.PausaMs, &p.Leitura}
 }
 
 type Conta struct {
@@ -337,6 +341,46 @@ func (b *Banco) DefinirMascote(ctx context.Context, perfil int64, modelo, nome s
 
 // DefinirAbelhaFixa guarda se a abelha fica fixa na área de trabalho. O
 // programa da abelha escuta o evento e sai quando ela é desligada.
+// LeituraValida confere a preferência de leitura: "tema;letra;largura",
+// com o tema app, escuro, claro ou leitura, a letra de 13 a 22 e a largura
+// estreita ou larga. Vazio também vale (o padrão).
+func LeituraValida(v string) bool {
+	if v == "" {
+		return true
+	}
+	partes := strings.Split(v, ";")
+	if len(partes) != 3 {
+		return false
+	}
+	switch partes[0] {
+	case "app", "escuro", "claro", "leitura":
+	default:
+		return false
+	}
+	letra, err := strconv.Atoi(partes[1])
+	if err != nil || letra < 13 || letra > 22 {
+		return false
+	}
+	return partes[2] == "estreita" || partes[2] == "larga"
+}
+
+// DefinirLeitura grava como a aba Arquivos mostra o texto lido.
+func (b *Banco) DefinirLeitura(ctx context.Context, perfil int64, leitura string) error {
+	if !LeituraValida(leitura) {
+		return ErrInvalido{Motivo: "Preferência de leitura inválida."}
+	}
+	return b.emTransacao(ctx, func(tx *transacao) error {
+		r, err := tx.ExecContext(ctx, `UPDATE perfis SET leitura = ? WHERE id = ?`, leitura, perfil)
+		if err != nil {
+			return err
+		}
+		if n, _ := r.RowsAffected(); n == 0 {
+			return ErrNaoEncontrado
+		}
+		return registrar(ctx, tx, "perfil.leitura", Escopo{Perfil: perfil}, map[string]any{"perfil": perfil, "leitura": leitura})
+	})
+}
+
 func (b *Banco) DefinirAbelhaFixa(ctx context.Context, perfil int64, ligada bool) error {
 	return b.emTransacao(ctx, func(tx *transacao) error {
 		r, err := tx.ExecContext(ctx, `UPDATE perfis SET abelha_fixa = ? WHERE id = ?`, ligada, perfil)
