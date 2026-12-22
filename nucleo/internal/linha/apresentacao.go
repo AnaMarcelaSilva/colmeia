@@ -93,6 +93,11 @@ type AnexoSlide struct {
 	Bytes   int    `json:"bytes"`
 	Largura int    `json:"largura"`
 	Altura  int    `json:"altura"`
+	// Pagina: o anexo é uma página publicada levada para a reunião; o slide
+	// mostra como uma seção com o Titulo, aberta ou Fechada.
+	Pagina  int64  `json:"pagina,omitempty"`
+	Titulo  string `json:"titulo,omitempty"`
+	Fechada bool   `json:"fechada,omitempty"`
 }
 
 // NotaAnterior é a última nota de sprint da tarefa, de outro período: a tela

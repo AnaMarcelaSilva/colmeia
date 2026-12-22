@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>
+@font-face{font-family:JBM;src:url(data:font/ttf;base64,{{FONTE}})}
+html,body{margin:0;padding:0;background:transparent}
+body{font-family:JBM,monospace;-webkit-font-smoothing:antialiased}
+/* O cartão do diagrama, como no Archify: o fundo com a grade fina, o
+   canto arredondado e uma borda leve. */
+#alvo{display:inline-block;box-sizing:border-box;padding:28px 32px;border-radius:14px;
+  background-color:var(--fundo);border:1px solid var(--borda);
+  background-image:linear-gradient(var(--grade) 1px,transparent 1px),linear-gradient(90deg,var(--grade) 1px,transparent 1px);
+  background-size:24px 24px;background-position:-1px -1px}
+#alvo svg{display:block;height:auto}
+</style></head><body><div id="alvo"></div>
+<script>window.__erros=[];window.addEventListener('error',e=>window.__erros.push(String(e.message)));const _ce=console.error;console.error=(...a)=>{window.__erros.push(a.map(String).join(' '));_ce(...a)};</script>
+<script>{{BIBLIOTECA}}</script>
+<script>
+// As duas paletas, no jeito do Archify: borda colorida por papel, o
+// fundo da caixa tingido da mesma cor, texto claro e setas cinza.
+const TEMAS = {
+  escuro: {fundo:'#0b1020', borda:'#1e293b', grade:'rgba(148,163,184,.07)', texto:'#e2e8f0', suave:'#94a3b8', linha:'#64748b',
+    cores:['#22d3ee','#34d399','#fbbf24','#a78bfa','#fb7185','#60a5fa'], tinta:.13},
+  claro: {fundo:'#f8fafc', borda:'#e2e8f0', grade:'rgba(15,23,42,.05)', texto:'#0f172a', suave:'#475569', linha:'#94a3b8',
+    cores:['#0891b2','#059669','#d97706','#7c3aed','#e11d48','#2563eb'], tinta:.1},
+};
+function misturar(a, b, t) {
+  const h = x => [1,3,5].map(i => parseInt(x.slice(i, i + 2), 16));
+  const [p, q] = [h(a), h(b)];
+  return '#' + p.map((v, i) => Math.round(v + (q[i] - v) * t).toString(16).padStart(2, '0')).join('');
+}
+function aplicarTema(nome) {
+  const t = TEMAS[nome] || TEMAS.escuro;
+  const s = document.getElementById('alvo').style;
+  s.setProperty('--fundo', t.fundo); s.setProperty('--borda', t.borda); s.setProperty('--grade', t.grade);
+  return t;
+}
+function recorte() {
+  const r = document.getElementById('alvo').getBoundingClientRect();
+  return {X: r.left, Y: r.top, Largura: Math.ceil(r.width), Altura: Math.ceil(r.height)};
+}
+function esperarQuadro() { return new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(ok))); }
+{{SCRIPT}}
+window.__pronta = true;
+</script></body></html>

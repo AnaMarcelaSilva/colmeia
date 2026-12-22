@@ -24,6 +24,8 @@ struct Escolhida {
 
 pub struct Entrada {
     passo: Passo,
+    /// "Trazer de outra Colmeia" aberto no lugar dos passos.
+    trazer: Option<Box<crate::levar::Trazer>>,
     perfis: Vec<api::Perfil>,
     erro: Option<String>,
     nome: String,
@@ -53,6 +55,7 @@ impl Entrada {
         let passo = if criar || perfis.is_empty() { Passo::Nome } else { Passo::Lista };
         Entrada {
             passo,
+            trazer: None,
             perfis,
             erro,
             nome: String::new(),
@@ -71,7 +74,7 @@ impl Entrada {
 
     /// Desenha a entrada; devolve o perfil quando é para entrar nele.
     pub fn mostrar(&mut self, ui: &mut egui::Ui) -> Option<api::Perfil> {
-        let largura = 560.0_f32.min(ui.available_width() - 40.0);
+        let largura = if self.trazer.is_some() { 800.0 } else { 560.0_f32 }.min(ui.available_width() - 40.0);
         let mut entrar = None;
         let passo_antes = self.passo;
         // Com o seletor de pasta aberto, o Enter é dele.
@@ -89,6 +92,12 @@ impl Entrada {
                 tema::moldura_janela().show(ui, |ui| {
                     ui.set_width(largura - 48.0);
                     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                        if let Some(t) = &mut self.trazer {
+                            if let crate::levar::Fim::Fechar = t.mostrar(ui) {
+                                self.trazer = None;
+                            }
+                            return;
+                        }
                         entrar = match self.passo {
                             Passo::Lista => self.lista(ui),
                             Passo::Nome => {
@@ -149,6 +158,16 @@ impl Entrada {
 
     fn nome(&mut self, ui: &mut egui::Ui) {
         tema::cabecalho(ui, "Criar perfil", "Passo 1 de 3 · Um perfil separa contextos, como trabalho, estudo e projetos pessoais.");
+        // Colmeia nova: dá para trazer tudo de outro computador em vez de começar do zero.
+        if self.perfis.is_empty() {
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Já usa a Colmeia em outro computador?").color(cores().suave).size(12.5));
+                if tema::botao_secundario(ui, "Trazer de outra Colmeia…").clicked() {
+                    self.trazer = Some(Box::new(crate::levar::Trazer::new()));
+                }
+            });
+        }
         ui.add_space(18.0);
         let resposta = tema::campo(ui, "Nome do perfil", &mut self.nome, "Ex.: Profissional");
         if std::mem::take(&mut self.focar_nome) {

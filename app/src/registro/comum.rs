@@ -193,7 +193,14 @@ pub fn anexar_nota(job: &mut egui::text::LayoutJob, texto: &str, fonte: f32, cor
                     }
                 }
             }
-            Bloco::Vazio => {}
+            Bloco::Vazio | Bloco::Regra => {}
+            // Só os documentos têm estes; aqui não chegam.
+            Bloco::Citacao(ls) => {
+                for l in ls {
+                    trechos(job, l, false);
+                }
+            }
+            Bloco::Diagrama { texto, .. } => job.append(texto.trim_end(), 0.0, formato(FontId::monospace(fonte - 4.0), cor)),
         }
     }
 }
@@ -346,7 +353,13 @@ fn anexar_bloco(job: &mut egui::text::LayoutJob, b: &crate::lousa::markdown::Blo
                 }
             }
         }
-        Bloco::Vazio => {}
+        Bloco::Vazio | Bloco::Regra => {}
+        Bloco::Citacao(ls) => {
+            for l in ls {
+                trechos(job, l, false);
+            }
+        }
+        Bloco::Diagrama { texto, .. } => job.append(texto.trim_end(), 0.0, formato(FontId::monospace(fonte - 4.0), cor)),
     }
 }
 

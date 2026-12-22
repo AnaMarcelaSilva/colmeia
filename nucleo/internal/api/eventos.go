@@ -188,6 +188,11 @@ func (s *Servidor) Encerrar() {
 	s.frases.encerrar()
 	s.montagens.encerrar()
 	s.encerrarRotinas()
+	s.muDesenho.Lock()
+	if s.Diagramas != nil {
+		s.Diagramas.Desenhista.Fechar()
+	}
+	s.muDesenho.Unlock()
 }
 
 func (s *Servidor) guardarContexto(c dados.ContextoAgente) {
@@ -399,6 +404,9 @@ func (s *Servidor) mensagemDoEvento(e dados.Evento) map[string]any {
 			"estado": terminal.Trabalhando, "desde": e.Momento, "desde_hora": horaDoMomento(e.Momento)}
 	case "agente.terminou":
 		return map[string]any{"tipo": e.Tipo, "agente_id": e.Escopo.Agente, "tarefa_id": e.Escopo.Tarefa, "fim": fimDoEvento(e)}
+	case "pagina.publicada", "pagina.removida":
+		// A aba Arquivos da tarefa busca a lista de novo.
+		return map[string]any{"tipo": "pagina.mudou", "tarefa_id": e.Escopo.Tarefa}
 	case "anexo.adicionado":
 		var d anexoDados
 		ler(&d)

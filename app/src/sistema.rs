@@ -141,6 +141,19 @@ pub fn abrir_no_sistema(arquivo: &str) -> Result<(), String> {
     abrir_arquivo_com(abridor(), arquivo)
 }
 
+/// Abre no navegador uma página publicada por um agente. Só aceita o
+/// .html que o próprio app gravou na pasta `colmeia-paginas` do usuário;
+/// qualquer outro .html continua indo só para o editor.
+pub fn abrir_pagina_gravada(arquivo: &str) -> Result<(), String> {
+    let caminho = Path::new(arquivo);
+    let da_colmeia = caminho.parent().and_then(|p| p.file_name()).is_some_and(|n| n == "colmeia-paginas");
+    let html = caminho.extension().is_some_and(|e| e == "html");
+    if !da_colmeia || !html {
+        return Err("só abro páginas gravadas pela Colmeia".into());
+    }
+    abrir_arquivo_com(abridor(), arquivo)
+}
+
 pub fn abrir_pasta(pasta: &str) -> Result<(), String> {
     abrir_com(abridor(), pasta)
 }
