@@ -16,6 +16,7 @@ mod banco;
 mod compositor;
 mod conhecimento;
 mod conversas;
+mod copiar;
 mod dados;
 mod descricao;
 mod dialogos;
@@ -397,6 +398,8 @@ struct Colmeia {
     mosaico: bool,
     /// Os planos dos agentes e como a aba Terminal os mostra.
     planos: plano::Planos,
+    /// Os trechos das respostas que se copiam com um clique no terminal.
+    copias: copiar::Copias,
     /// O terminal da tarefa em tela cheia (F11).
     terminal_cheio: terminal_cheio::TerminalCheio,
     abas_arquivos: HashMap<i64, arquivos::AbaArquivos>,
@@ -525,6 +528,7 @@ impl Colmeia {
             arquivos_ws: HashMap::new(),
             conversas: conversas::Conversas::default(),
             planos: plano::Planos::default(),
+            copias: copiar::Copias::default(),
             descricoes: HashMap::new(),
             novidade_na_descricao: HashSet::new(),
             lousas: HashMap::new(),
@@ -664,6 +668,7 @@ impl Colmeia {
         self.abas_arquivos.clear();
         self.arquivos_ws.clear();
         self.planos.esquecer();
+        self.copias = copiar::Copias::default();
         self.descricoes.clear();
         self.novidade_na_descricao.clear();
         self.novidade_na_lousa.clear();

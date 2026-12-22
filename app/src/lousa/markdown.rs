@@ -80,7 +80,7 @@ pub fn ler_documento(texto: &str) -> Vec<Bloco> {
 
 /// "[texto](endereço)" vira "texto" e "![nome](arquivo)" vira "nome": o
 /// documento lê, não abre nada.
-fn sem_links(linha: &str) -> std::borrow::Cow<'_, str> {
+pub fn sem_links(linha: &str) -> std::borrow::Cow<'_, str> {
     if !linha.contains("](") {
         return linha.into();
     }
@@ -125,10 +125,11 @@ fn ler_com(texto: &str, documento: bool) -> Vec<Bloco> {
         if sem_recuo.starts_with("```") {
             fechar(&mut paragrafo, &mut blocos);
             let lingua = sem_recuo.trim_start_matches('`').trim().to_string();
+            let recuo = linha.len() - sem_recuo.len();
             let mut codigo = Vec::new();
             i += 1;
             while i < linhas.len() && !linhas[i].trim_start().starts_with("```") {
-                codigo.push(linhas[i]);
+                codigo.push(tirar_recuo(linhas[i], recuo));
                 i += 1;
             }
             if documento && lingua_de_diagrama(&lingua) {
@@ -202,6 +203,11 @@ fn ler_com(texto: &str, documento: bool) -> Vec<Bloco> {
         blocos.pop();
     }
     blocos
+}
+
+/// Dentro de um item de lista, o recuo da cerca não é do código.
+pub fn tirar_recuo(linha: &str, recuo: usize) -> &str {
+    &linha[linha.bytes().take(recuo).take_while(u8::is_ascii_whitespace).count()..]
 }
 
 /// "---", "***" ou "___" (três ou mais, com espaços no meio).

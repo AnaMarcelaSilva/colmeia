@@ -49,8 +49,12 @@ pub fn escolher_modo(ui: &mut egui::Ui, modo: Modo) -> Option<Modo> {
     clicado.map(|i| Modo::TODOS[i])
 }
 
-/// O que, ao mudar, faz o plano ser pedido de novo.
-type Marca = (bool, EstadoAgente, String, i64);
+/// O que, ao mudar, faz o plano (e a conversa, em `copiar`) ser pedido de novo.
+pub type Marca = (bool, EstadoAgente, String, i64);
+
+pub fn marca(agente: &AgenteTela, contexto: i64) -> Marca {
+    (agente.ativo, agente.estado, agente.desde_em.clone(), contexto)
+}
 
 #[derive(Default)]
 struct DoAgente {
@@ -120,7 +124,7 @@ impl Planos {
         if agente.ferramenta != "claude" {
             return;
         }
-        let marca = (agente.ativo, agente.estado, agente.desde_em.clone(), contexto);
+        let marca = marca(agente, contexto);
         let a = self.agentes.entry(agente.id).or_default();
         if !a.pedindo && a.marca.as_ref() != Some(&marca) {
             a.marca = Some(marca);
