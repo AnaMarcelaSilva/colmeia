@@ -15,4 +15,4 @@ func processoVivo(int) bool { return false }
 
 func soltar(*exec.Cmd) {}
 
-func iniciarSolto(string, ...string) error { return errSoLinux }
+func iniciarSolto(string, ...string) (int, error) { return 0, errSoLinux }

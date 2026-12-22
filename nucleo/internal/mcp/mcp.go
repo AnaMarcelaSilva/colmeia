@@ -67,13 +67,17 @@ type erroRPC struct {
 }
 
 const (
-	erroLeitura      = -32700
-	erroPedido       = -32600
-	erroMetodo       = -32601
-	erroParametros   = -32602
-	erroInterno      = -32603
+	erroLeitura    = -32700
+	erroPedido     = -32600
+	erroMetodo     = -32601
+	erroParametros = -32602
+	erroInterno    = -32603
+	// O Claude Code corta as instruções e cada descrição em 4.096 letras
+	// (visto na 2.1.355): o que passa disso não chega ao agente.
 	instrucoesGerais = "Ferramentas da Colmeia para a tarefa em que você trabalha: ler a tarefa e a nota da daily ou da sprint, " +
 		"complementar a nota com o que foi pedido, anexar imagens, abrir e capturar o navegador da tarefa e ler, acrescentar e apagar itens da lousa (quadro livre) da tarefa. " +
+		"Quando o usuário pedir um plano, ou para mostrar, abrir ou expandir um, use mostrar_plano: ele abre como um documento ao lado do terminal. " +
+		"Não crie nem troque arquivos do projeto para isso, nem repita o plano no terminal. ler_plano lê o que está na tela e atualizar_plano corrige um trecho; mantenha-o em dia enquanto trabalha. " +
 		"Quando um pedido da daily chegar no terminal, responda pela nota (complementar_nota com o número do pedido), " +
 		"anexe as capturas e só então chame concluir_pedido: é ele que avisa o usuário. Seja breve: a nota aparece num slide. " +
 		formato.AoTerminar +
@@ -440,8 +444,7 @@ var Ferramentas = []Ferramenta{
 	{
 		Nome: "complementar_nota", Titulo: "Complementar a nota",
 		Descricao: "Acrescenta texto ao fim da nota da tarefa (daily ou sprint), depois de uma linha em branco. Use para responder um pedido da daily: " +
-			"informe o número do pedido. Seja breve (até 5 linhas): a nota aparece num slide e tem limite de 4.000 caracteres. " +
-			"Ao terminar o trabalho, grave a nota da daily assim. " + formato.NotaDaily + " Exemplo:\n" + formato.ExemploNotaDaily + "\n\n" + formato.NotaSprint,
+			"informe o número do pedido. Seja breve (até 5 linhas; o limite é 4.000 caracteres). " + formato.NotaDaily + " Exemplo:\n" + formato.ExemploNotaDaily + "\n\n" + formato.NotaSprint,
 		Entrada: objeto(map[string]any{
 			"texto":   map[string]any{"type": "string", "description": "O que acrescentar."},
 			"tipo":    propTipo,
@@ -637,6 +640,79 @@ var Ferramentas = []Ferramenta{
 				return nil, err
 			}
 			return []any{texto(fmt.Sprintf("Página publicada (página %v): aparece em Arquivos > Páginas.", r["id"]))}, nil
+		},
+	},
+	{
+		Nome: "mostrar_plano", Titulo: "Mostrar o plano na tela",
+		Descricao: "Mostra um plano ao usuário na visualização da Colmeia: um documento formatado, ao lado do terminal, que abre sozinho. " +
+			"Use sempre que o usuário pedir um plano ou pedir para mostrar, abrir ou expandir um, no lugar de criar ou trocar um arquivo do projeto e de escrever o plano no terminal. " +
+			"Mande o plano inteiro em texto, em markdown (títulos, listas, tabelas e blocos de código), ou o caminho de um .md que já existe na pasta da tarefa em caminho (o arquivo não é alterado). " +
+			"Fica um plano por agente: mostrar outro troca o anterior. Mostrar não é aprovação: espere o usuário dizer para começar, se ele pediu só o plano.",
+		Entrada: objeto(map[string]any{
+			"texto":   map[string]any{"type": "string", "description": "O plano inteiro, em markdown (até 256 KB)."},
+			"caminho": map[string]any{"type": "string", "description": "Ou: caminho de um .md, relativo à pasta da tarefa."},
+		}),
+		chamar: func(ctx context.Context, n Cliente, args json.RawMessage) ([]any, error) {
+			var a struct {
+				Texto   string `json:"texto,omitempty"`
+				Caminho string `json:"caminho,omitempty"`
+			}
+			if err := argumentos(args, &a); err != nil {
+				return nil, err
+			}
+			if strings.TrimSpace(a.Texto) == "" && a.Caminho == "" {
+				return nil, errors.New("mande o plano em texto ou o caminho de um .md da pasta")
+			}
+			if _, err := pedirJSON(ctx, n, "PUT", "/v1/agente/plano", a); err != nil {
+				return nil, err
+			}
+			return []any{texto("O plano está na tela do usuário, ao lado do terminal. Não o repita aqui. Para corrigir um trecho, use atualizar_plano.")}, nil
+		},
+	},
+	{
+		Nome: "ler_plano", Titulo: "Ler o plano da tela",
+		Descricao: "Lê o plano que está na tela do usuário, em markdown: o que você mostrou com mostrar_plano ou o que foi escrito no modo de planejamento, o mais novo. " +
+			"Use antes de expandir ou corrigir um plano que já existe.",
+		Entrada: objeto(map[string]any{}),
+		chamar: func(ctx context.Context, n Cliente, args json.RawMessage) ([]any, error) {
+			var a struct{}
+			if err := argumentos(args, &a); err != nil {
+				return nil, err
+			}
+			r, err := pedirJSON(ctx, n, "GET", "/v1/agente/plano", nil)
+			if err != nil {
+				return nil, err
+			}
+			plano, _ := r["texto"].(string)
+			if plano == "" {
+				return []any{texto("Ainda não há plano. Mostre um com mostrar_plano.")}, nil
+			}
+			if r["cortado"] == true {
+				plano += "\n\n(O plano continua: ele passa do tamanho que a Colmeia mostra.)"
+			}
+			return []any{texto(plano)}, nil
+		},
+	},
+	{
+		Nome: "atualizar_plano", Titulo: "Atualizar um trecho do plano",
+		Descricao: "Troca um trecho do plano que está na tela, sem mandar tudo de novo: de é o trecho exato como está no plano (tem de aparecer uma vez só) e para é o que fica no lugar (vazio apaga). " +
+			"Use para marcar o que já foi feito, detalhar um passo ou aplicar o que o usuário pediu. Para refazer o plano inteiro, use mostrar_plano.",
+		Entrada: objeto(map[string]any{
+			"de":   map[string]any{"type": "string", "description": "O trecho exato que sai."},
+			"para": map[string]any{"type": "string", "description": "O texto que entra no lugar."},
+		}, "de", "para"),
+		chamar: func(ctx context.Context, n Cliente, args json.RawMessage) ([]any, error) {
+			var a struct {
+				De   string `json:"de"`
+				Para string `json:"para"`
+			}
+			if err := argumentos(args, &a); err != nil {
+				return nil, err
+			}
+			if _, err := pedirJSON(ctx, n, "PATCH", "/v1/agente/plano", a); err != nil {
+				return nil, err
+			}
+			return []any{texto("Plano atualizado na tela.")}, nil
 		},
 	},
 	{

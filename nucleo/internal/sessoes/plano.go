@@ -25,6 +25,9 @@ type Plano struct {
 	Texto    string
 	Alterado time.Time
 	Cortado  bool
+	// Vez conta quantas vezes a conversa apresentou um plano (um arquivo novo
+	// ou o pedido de aprovação): quando anda, a tela abre o plano.
+	Vez int
 }
 
 // Planos acha o plano de cada conversa pelo arquivo que o Claude Code guarda
@@ -43,6 +46,7 @@ type rastro struct {
 	// existe mais (a pasta temporária some ao reiniciar o computador).
 	texto  string
 	quando time.Time
+	vez    int
 }
 
 // Ler devolve o plano da conversa em `caminho`; false quando ela não tem um.
@@ -69,6 +73,7 @@ func (p *Planos) Ler(configuracao, caminho string) (Plano, bool) {
 		return Plano{}, false
 	}
 	plano.Texto, plano.Cortado = cortarPlano(plano.Texto)
+	plano.Vez = r.vez
 	return plano, true
 }
 
@@ -138,6 +143,7 @@ func (r *rastro) daLinha(configuracao string, b []byte) {
 			}
 			if e.Arquivo != r.arquivo {
 				r.arquivo, r.texto = e.Arquivo, ""
+				r.vez++
 			}
 			switch {
 			case p.Nome == "Write":
@@ -150,6 +156,7 @@ func (r *rastro) daLinha(configuracao string, b []byte) {
 			r.quando = l.Quando
 		case "ExitPlanMode":
 			// O modo de planejamento: o plano pode vir na própria chamada.
+			r.vez++
 			if strings.TrimSpace(e.Plano) == "" {
 				continue
 			}

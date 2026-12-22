@@ -117,6 +117,13 @@ CREATE TABLE IF NOT EXISTS mensagens (
 	enviada_em TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS mensagens_por_agente ON mensagens (agente_id, id);
+-- O plano que o agente mostrou na tela (um por agente, o de agora). Fora dos
+-- eventos, como as mensagens: é texto livre e some com o agente.
+CREATE TABLE IF NOT EXISTS planos (
+	agente_id INTEGER PRIMARY KEY REFERENCES agentes(id) ON DELETE CASCADE,
+	texto TEXT NOT NULL,
+	atualizado_em TEXT NOT NULL
+);
 -- Notas da daily e da sprint, por tarefa e período.
 CREATE TABLE IF NOT EXISTS notas (
 	tarefa_id INTEGER NOT NULL REFERENCES tarefas(id) ON DELETE CASCADE,

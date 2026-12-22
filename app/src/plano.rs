@@ -60,6 +60,10 @@ pub fn marca(agente: &AgenteTela, contexto: i64) -> Marca {
 struct DoAgente {
     marca: Option<Marca>,
     pedindo: bool,
+    /// A última `vez` que o núcleo contou; sem ela, ainda não houve resposta.
+    vez: Option<u32>,
+    /// O agente mostrou um plano que ainda não apareceu na tela.
+    abrir: bool,
     plano: api::PlanoAgente,
     lido: Option<leitura::Guardada>,
 }
@@ -84,7 +88,7 @@ impl Planos {
     #[cfg(test)]
     pub fn de_teste(agente: i64, modo: Modo, texto: &str) -> Planos {
         let mut p = Planos { modo, ..Planos::default() };
-        p.guardar(agente, api::PlanoAgente { tem: true, texto: texto.into(), quando: "09:11".into(), cortado: false });
+        p.guardar(agente, api::PlanoAgente { tem: true, texto: texto.into(), quando: "09:11".into(), cortado: false, vez: 0 });
         p
     }
 
@@ -104,9 +108,32 @@ impl Planos {
 
     fn guardar(&mut self, agente: i64, plano: api::PlanoAgente) {
         let a = self.agentes.entry(agente).or_default();
+        // O plano que já estava lá ao abrir a tela não muda o que você escolheu.
+        a.abrir |= a.vez.is_some_and(|antes| antes != plano.vez) && plano.vez > 0;
+        a.vez = Some(plano.vez);
         if a.plano != plano {
             a.plano = plano;
             a.lido = None;
+        }
+    }
+
+    /// O agente usou a ferramenta do plano: pede o texto de novo já.
+    pub fn mudou(&mut self, agente: i64, abrir: bool) {
+        let a = self.agentes.entry(agente).or_default();
+        a.marca = None;
+        a.abrir |= abrir;
+    }
+
+    /// Um plano novo, com só o terminal à vista, divide a tela: o teclado
+    /// continua no terminal.
+    fn abrir_o_novo(&mut self, agente: i64) {
+        let Some(a) = self.agentes.get_mut(&agente) else { return };
+        // Antes da resposta, ainda é o plano antigo que está aqui.
+        if a.abrir && a.plano.tem && !a.pedindo {
+            a.abrir = false;
+            if self.modo == Modo::Terminal {
+                self.modo = Modo::Dividida;
+            }
         }
     }
 
@@ -132,6 +159,7 @@ impl Planos {
             let id = agente.id;
             em_segundo_plano(&self.canal.0, ctx, move || (id, api::plano_do_agente(id)));
         }
+        self.abrir_o_novo(agente.id);
     }
 
     /// Reparte o miolo do cartão: onde vai o terminal e onde vai o plano.
@@ -233,6 +261,34 @@ mod testes {
         // O agente ficou sem plano (outra conversa): volta ao terminal.
         p.guardar(7, api::PlanoAgente::default());
         assert_eq!(p.dividir(7, area), (Some(area), None));
+    }
+
+    #[test]
+    fn plano_mostrado_pelo_agente_divide_a_tela() {
+        let plano = |vez| api::PlanoAgente { tem: true, texto: "# Cupom".into(), vez, ..Default::default() };
+        let mut p = Planos::default();
+        // O plano de antes, ao abrir a tela: fica o terminal.
+        p.guardar(7, plano(1));
+        p.abrir_o_novo(7);
+        assert_eq!(p.modo, Modo::Terminal);
+        // Um plano novo na conversa.
+        p.guardar(7, plano(2));
+        p.abrir_o_novo(7);
+        assert_eq!(p.modo, Modo::Dividida);
+        // Voltou ao terminal: uma correção não muda; mostrar de novo, sim.
+        p.modo = Modo::Terminal;
+        p.mudou(7, false);
+        p.guardar(7, plano(2));
+        p.abrir_o_novo(7);
+        assert_eq!(p.modo, Modo::Terminal);
+        p.mudou(7, true);
+        p.abrir_o_novo(7);
+        assert_eq!(p.modo, Modo::Dividida);
+        // Quem escolheu só o plano continua com ele.
+        p.modo = Modo::Plano;
+        p.mudou(7, true);
+        p.abrir_o_novo(7);
+        assert_eq!(p.modo, Modo::Plano);
     }
 
     #[test]

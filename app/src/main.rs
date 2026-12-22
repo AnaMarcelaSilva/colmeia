@@ -936,6 +936,7 @@ impl Colmeia {
                                     self.pediu_atencao = true;
                                 }
                             }
+                            Efeito::Plano { agente, abrir } => self.planos.mudou(agente, abrir),
                             Efeito::Conexoes { conexao, consulta } => {
                                 if consulta {
                                     self.banco.houve_consulta(ctx, conexao);

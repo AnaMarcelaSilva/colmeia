@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // nucleoFalso guarda os pedidos e responde como o núcleo.
@@ -40,6 +41,10 @@ func (n *nucleoFalso) Pedir(ctx context.Context, metodo, caminho string, corpo a
 		return 200, []byte(`{"lousa":3,"ids":[7,8,9],"refs":{"a":7,"b":8}}`), nil
 	case caminho == "/v1/agente/coluna":
 		return 200, []byte(`{"tarefa":1,"coluna":"concluido"}`), nil
+	case caminho == "/v1/agente/plano" && metodo == "GET":
+		return 200, []byte(`{"texto":"# Cupom\n1. limitar","cortado":false}`), nil
+	case caminho == "/v1/agente/plano":
+		return 200, []byte(`{"gravado":true}`), nil
 	case caminho == "/v1/agente/comandos" && metodo == "GET":
 		return 200, []byte(`{"projeto":"loja-web","workspace":"loja","comandos":[{"id":2,"projeto":"loja-api","nome":"api","comando":"go run .","pasta":"","variaveis":["PORTA"],"proposta":true,"rodando":false}]}`), nil
 	case caminho == "/v1/agente/comandos":
@@ -144,7 +149,7 @@ func TestServidorMCP(t *testing.T) {
 	for _, f := range ferramentas {
 		nomes = append(nomes, f.(map[string]any)["name"].(string))
 	}
-	if strings.Join(nomes, ",") != "ler_tarefa,ler_nota,complementar_nota,escrever_nota,mover_tarefa,criar_tarefa,listar_projetos,transferir_tarefa,listar_tarefas,anexar_imagem,publicar_pagina,abrir_navegador,capturar_navegador,concluir_pedido,ler_lousa,acrescentar_a_lousa,apagar_da_lousa,ler_quadro_da_reuniao,montar_quadro_da_reuniao,escrever_quadro_da_reuniao,ler_conhecimento,anotar_conhecimento,listar_plays,propor_play,listar_bancos,consultar_banco" {
+	if strings.Join(nomes, ",") != "ler_tarefa,ler_nota,complementar_nota,escrever_nota,mover_tarefa,criar_tarefa,listar_projetos,transferir_tarefa,listar_tarefas,anexar_imagem,publicar_pagina,mostrar_plano,ler_plano,atualizar_plano,abrir_navegador,capturar_navegador,concluir_pedido,ler_lousa,acrescentar_a_lousa,apagar_da_lousa,ler_quadro_da_reuniao,montar_quadro_da_reuniao,escrever_quadro_da_reuniao,ler_conhecimento,anotar_conhecimento,listar_plays,propor_play,listar_bancos,consultar_banco" {
 		t.Errorf("ferramentas: %v", nomes)
 	}
 
@@ -176,6 +181,20 @@ func TestServidorMCP(t *testing.T) {
 	}
 	if corpo := nucleo.corpos[len(nucleo.corpos)-1].(map[string]any); corpo["anexar"] != true {
 		t.Errorf("captura anexa por padrão: %v", corpo)
+	}
+
+	// O plano: mostrar, ler e corrigir um trecho.
+	if texto, erro := resultado(t, c.chamar(20, "mostrar_plano", `{"texto":"# Cupom"}`)); erro || !strings.Contains(texto, "na tela") {
+		t.Errorf("mostrar_plano: %q %v", texto, erro)
+	}
+	if texto, erro := resultado(t, c.chamar(21, "mostrar_plano", `{}`)); !erro {
+		t.Errorf("mostrar_plano sem plano: %q", texto)
+	}
+	if texto, erro := resultado(t, c.chamar(22, "ler_plano", `{}`)); erro || texto != "# Cupom\n1. limitar" {
+		t.Errorf("ler_plano: %q %v", texto, erro)
+	}
+	if texto, erro := resultado(t, c.chamar(23, "atualizar_plano", `{"de":"limitar","para":"limitar ao subtotal"}`)); erro || nucleo.pedidos[len(nucleo.pedidos)-1] != "PATCH /v1/agente/plano" {
+		t.Errorf("atualizar_plano: %q %v", texto, erro)
 	}
 
 	// Mover a tarefa: qualquer coluna do quadro, a sua ou outra do projeto.
@@ -331,4 +350,20 @@ func TestConsultarBancoECancelar(t *testing.T) {
 	}
 	c.envia.Close()
 	<-c.fim
+}
+
+// O Claude Code corta em 4.096 letras as instruções e a descrição de cada
+// ferramenta: o fim some sem aviso, e o agente não fica sabendo.
+func TestInstrucoesCabemNoClaudeCode(t *testing.T) {
+	if n := utf8.RuneCountInString(instrucoesGerais); n > 4096 {
+		t.Errorf("instruções com %d letras", n)
+	}
+	for _, f := range Ferramentas {
+		if n := utf8.RuneCountInString(f.Descricao); n > 4096 {
+			t.Errorf("%s: descrição com %d letras", f.Nome, n)
+		}
+	}
+	if !strings.Contains(instrucoesGerais, "mostrar_plano") {
+		t.Error("as instruções não falam do plano")
+	}
 }
