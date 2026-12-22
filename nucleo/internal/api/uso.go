@@ -163,12 +163,20 @@ func aspasShell(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// configuracaoUso é o arquivo de settings da sessão (--settings): só a
-// statusLine, que chama o próprio núcleo com o arquivo do token. O
-// ~/.claude de quem usa não é tocado.
+// painelDoPlano é a parte do Claude Code que abre o plano num painel dividido
+// dentro do terminal. Na Colmeia o plano tem a visualização dela, então o
+// painel fica desligado e o /plan volta a ser o modo de planejamento.
+const painelDoPlano = "cc-plugin-plan@builtin"
+
+// configuracaoUso é o arquivo de settings da sessão (--settings): a
+// statusLine, que chama o próprio núcleo com o arquivo do token, e o painel
+// do plano desligado. O ~/.claude de quem usa não é tocado.
 func (s *Servidor) configuracaoUso(arquivoToken string) []byte {
 	comando := aspasShell(s.Executavel) + " uso --socket " + aspasShell(filepath.Join(s.DirCanal, canal.NomeSocket)) +
 		" --token-arquivo " + aspasShell(arquivoToken)
-	bruto, _ := json.MarshalIndent(map[string]any{"statusLine": map[string]any{"type": "command", "command": comando, "padding": 0}}, "", "  ")
+	bruto, _ := json.MarshalIndent(map[string]any{
+		"statusLine":     map[string]any{"type": "command", "command": comando, "padding": 0},
+		"enabledPlugins": map[string]bool{painelDoPlano: false},
+	}, "", "  ")
 	return bruto
 }

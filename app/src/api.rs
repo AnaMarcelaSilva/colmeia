@@ -2501,6 +2501,9 @@ pub struct PlanoAgente {
     pub quando: String,
     #[serde(default)]
     pub cortado: bool,
+    /// Quantas vezes a conversa apresentou um plano: quando anda, a tela o abre.
+    #[serde(default)]
+    pub vez: u32,
 }
 
 pub fn plano_do_agente(agente: i64) -> Result<PlanoAgente, String> {

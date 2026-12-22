@@ -70,11 +70,11 @@ func TestPlanoDoModoDePlanejamento(t *testing.T) {
 	os.WriteFile(arquivo, []byte("# Do arquivo"), 0o600)
 	var planos Planos
 	acrescentar(t, conversa, chamada("ExitPlanMode", map[string]any{"plan": "# Da chamada"}))
-	if p, _ := planos.Ler(config, conversa); p.Texto != "# Da chamada" {
+	if p, _ := planos.Ler(config, conversa); p.Texto != "# Da chamada" || p.Vez != 1 {
 		t.Fatalf("da chamada: %+v", p)
 	}
 	acrescentar(t, conversa, chamada("Write", map[string]any{"file_path": arquivo, "content": "x"})+chamada("ExitPlanMode", map[string]any{}))
-	if p, _ := planos.Ler(config, conversa); p.Texto != "# Do arquivo" {
+	if p, _ := planos.Ler(config, conversa); p.Texto != "# Do arquivo" || p.Vez != 3 {
 		t.Fatalf("do arquivo: %+v", p)
 	}
 }
