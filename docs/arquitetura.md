@@ -134,6 +134,7 @@ O colmeia-voz transcreve com a busca em feixe de 5 e o vocabulário do perfil no
 | `GET /v1/tarefas/{id}/sessoes` | Conversas do Claude Code guardadas para a pasta da tarefa, e se ele está aberto nela fora da Colmeia |
 | `POST /v1/agentes/{id}/iniciar` | Abrir de novo o terminal de um agente parado |
 | `DELETE /v1/agentes/{id}` | Encerrar e remover o agente |
+| `GET /v1/agentes/{id}/plano` | O último plano que o Claude Code do agente escreveu (`{"tem", "texto", "quando", "cortado"}`, até 256 KB de markdown). A conversa guardada diz qual é o arquivo: `plan-for-review*.md` (o painel do `/plan`) ou um `.md` da pasta `plans` da conta (o modo de planejamento), e só esses são abertos. Sem o arquivo, vale o texto que está na conversa |
 | `GET /v1/agentes/{id}/terminal` | WebSocket do terminal do agente: binário é digitação e saída; texto é controle |
 | `POST /v1/demo/carga?modo=` | Só com `--demo`: cargas de teste nos terminais |
 

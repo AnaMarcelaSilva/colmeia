@@ -11,6 +11,7 @@ use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
 
 use crate::dados::{AgenteTela, Coluna, EstadoAgente, Tarefa};
+use crate::plano::{self, Modo, Planos};
 use crate::{api, arquivos, compositor, conversas, registro, tema};
 
 /// Um slide da daily com a montagem pronta.
@@ -933,4 +934,48 @@ fn resumo_da_abelha() {
         crate::abelha::resumo(ui.ctx(), "Colmeia", egui::pos2(20.0, 280.0), &tarefas, |_| true, &[], true, 0.0, None);
     });
     foto(&mut h, "resumo-da-abelha");
+}
+
+const PLANO_FICTICIO: &str = "# Limitar o cupom ao subtotal\n\nHoje um cupom de R$ 50 numa compra de R$ 30 deixa o total negativo, e o pagamento recusa o pedido.\n\n## O que muda\n\n- `aplicarCupom` limita o desconto ao subtotal do carrinho.\n- A tela do resumo avisa quando sobra valor no cupom, para o cliente saber que ele **não** guarda o resto.\n- O teste `desconto.test.ts` cobre os dois casos.\n\n## Ordem do trabalho\n\n1. Escrever o teste que mostra o total negativo.\n2. Limitar o desconto e rodar os testes do carrinho.\n3. Pôr o aviso na tela e conferir no navegador.\n\n## Falta decidir\n\n- [ ] O cupom com sobra pode ser usado de novo?\n- [x] O frete fica fora do desconto.\n\n> O relatório de vendas lê o total já com o desconto, então não muda.\n\n```\nnpm test -- desconto\n```";
+
+/// O cartão do terminal com um plano: o seletor em cima e, embaixo, o que o
+/// modo pede. O terminal de verdade precisa do núcleo: aqui é um texto.
+fn foto_do_plano(largura: f32, modo: Modo, nome: &str) {
+    let mut planos = Planos::de_teste(620, modo, PLANO_FICTICIO);
+    let mut h = harness(largura, 900.0, move |ui| {
+        let p = tema::cores();
+        ui.painter().rect_filled(ui.max_rect(), 0.0, p.fundo);
+        let area = ui.max_rect().shrink(20.0);
+        let mut topo = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::right_to_left(egui::Align::Min)));
+        if let Some(m) = plano::escolher_modo(&mut topo, planos.modo) {
+            planos.modo = m;
+        }
+        let cartao = egui::Rect::from_min_max(area.min + egui::vec2(0.0, 48.0), area.max);
+        ui.painter().rect_filled(cartao, 14.0, p.terminal_fundo);
+        let (terminal, documento) = planos.dividir(620, cartao.shrink(8.0));
+        if let Some(r) = terminal {
+            let texto = "● O plano está ao lado.\n\n✻ Levou 1m 1s · terminou às 9:11".to_string();
+            ui.painter().text(r.min + egui::vec2(8.0, 8.0), egui::Align2::LEFT_TOP, texto, egui::FontId::monospace(13.0), p.texto);
+        }
+        if let Some(r) = documento {
+            planos.mostrar(ui, r, 620);
+        }
+    });
+    foto(&mut h, nome);
+}
+
+#[test]
+fn plano_sozinho() {
+    foto_do_plano(1600.0, Modo::Plano, "plano-sozinho");
+}
+
+#[test]
+fn plano_dividido() {
+    foto_do_plano(1600.0, Modo::Dividida, "plano-dividido");
+}
+
+/// Meia tela: a coluna estreita, sem o índice.
+#[test]
+fn plano_dividido_estreito() {
+    foto_do_plano(900.0, Modo::Dividida, "plano-dividido-estreito");
 }

@@ -151,6 +151,7 @@ Os atalhos próprios da Colmeia usam **Ctrl+Shift+letra** e não são repassados
 | Ctrl+Shift+S / Ctrl+Shift+B | Captura o terminal / o navegador da tarefa |
 | Ctrl+Shift+E / Ctrl+Shift+Q | Arquivos / lousa da tarefa |
 | Ctrl+Shift+M (segurar) | Com o ditado ligado, ouve enquanto você segura e põe o texto na caixa de mensagem |
+| Ctrl+Shift+R | Na aba Terminal, com um plano do agente: o terminal, o plano ou a tela dividida |
 | Ctrl+1 … Ctrl+6 | Abas da tarefa |
 | Alt+↓ / Alt+↑ | Na tarefa, o próximo / o anterior terminal dela (com ou sem foco no terminal) |
 | Alt+→ / Alt+← | A próxima / a anterior tarefa com agente, na ordem da barra lateral |

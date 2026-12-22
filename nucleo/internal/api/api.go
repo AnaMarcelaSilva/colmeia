@@ -24,6 +24,7 @@ import (
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/demo"
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/diagrama"
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/navegador"
+	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/sessoes"
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/terminal"
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/voz"
 )
@@ -77,6 +78,8 @@ type Servidor struct {
 	muDesenho sync.Mutex
 	// paginasDesenhadas: as últimas imagens das páginas publicadas.
 	paginasDesenhadas cacheDePaginas
+	// planos acha o plano na conversa de cada agente (rota /plano).
+	planos sessoes.Planos
 	// Bancos de dados das conexões do perfil (pools e execuções), o chaveiro
 	// onde ficam as senhas e o prazo para você aprovar um pedido do agente.
 	Bancos         *bancos.Gerente
