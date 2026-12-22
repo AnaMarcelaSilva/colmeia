@@ -141,7 +141,7 @@ Além dos agentes que você abre, a Colmeia só usa IA quando você pede ou deix
 
 ## Atalhos
 
-Os atalhos próprios da Colmeia usam **Ctrl+Shift+letra** e não são repassados ao terminal.
+Os atalhos próprios da Colmeia usam **Ctrl+Shift+letra** (mais o F11 e as setas com Alt, na tarefa) e não são repassados ao terminal.
 
 | Atalho | Ação |
 | --- | --- |
@@ -154,8 +154,9 @@ Os atalhos próprios da Colmeia usam **Ctrl+Shift+letra** e não são repassados
 | Ctrl+1 … Ctrl+6 | Abas da tarefa |
 | Alt+↓ / Alt+↑ | Na tarefa, o próximo / o anterior terminal dela (com ou sem foco no terminal) |
 | Alt+→ / Alt+← | A próxima / a anterior tarefa com agente, na ordem da barra lateral |
+| F11 | Na aba Terminal, põe o terminal em tela cheia e sai dela; Alt+→ e Alt+← continuam passando entre as tarefas |
 | Ctrl+P / Ctrl+Shift+F | Na aba Arquivos, busca pelo nome / pelo texto |
-| Ctrl+Esc | Sai da tarefa e volta para onde você estava |
+| Ctrl+Esc | Sai da tela cheia do terminal; fora dela, sai da tarefa e volta para onde você estava |
 | Enter, Shift+Enter ou Ctrl+Enter, ↑ ↓ | Na caixa de mensagem, envia, quebra a linha e navega pelas mensagens anteriores |
 | Ctrl+Enter, Esc | No console de banco, executa e cancela |
 | F5 / Shift+F5 | Apresenta / retoma do último slide |
