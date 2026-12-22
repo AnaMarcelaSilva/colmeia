@@ -4,6 +4,10 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e as
 
 ## [Não lançado]
 
+### Corrigido
+
+- **Abrir a Colmeia no meio da atualização:** a Colmeia aberta de novo antes de a troca terminar fazia a atualização voltar para a versão anterior, deixar de oferecer a nova e trocar o arquivo de dados em uso, e o que fosse feito depois se perdia ao fechar. Agora, durante a troca, só ela abre o núcleo. Se outra Colmeia abrir mesmo assim, os dados não são tocados e a versão nova continua sendo oferecida.
+
 ### Adicionado
 
 - **Clicar no texto para editar:** no terminal do Claude Code, clicar em qualquer ponto do texto que você está digitando leva o cursor até ali, em qualquer linha dele, sem andar com as setas. Vale no modo comum e no de tela cheia do Claude Code. Arrastar, dois e três cliques continuam selecionando. Na caixa de mensagem da Colmeia, o clique no texto também não movia o cursor, e agora move.

@@ -561,6 +561,8 @@ type resultado struct {
 	De   string `json:"de"`
 	Para string `json:"para"`
 	Erro string `json:"erro,omitempty"`
+	// Interrompida: outro núcleo abriu no meio; a versão nova não tem culpa.
+	Interrompida bool `json:"interrompida,omitempty"`
 }
 
 func (g *Gerente) lerResultado() string {
@@ -576,6 +578,9 @@ func (g *Gerente) lerResultado() string {
 	}
 	if r.OK {
 		return "A Colmeia foi atualizada para a versão " + r.Para + "."
+	}
+	if r.Interrompida {
+		return "A Colmeia foi aberta antes de a atualização terminar e continua na " + r.De + ". Atualize de novo e espere ela abrir sozinha."
 	}
 	return "A versão " + r.Para + " não abriu e a Colmeia voltou para a " + r.De + ". Nada se perdeu."
 }
@@ -594,8 +599,13 @@ func (g *Gerente) Aplicar(abrirTela bool) error {
 	if abrirTela {
 		args = append(args, "--abrir-tela")
 	}
-	if err := iniciarSolto(filepath.Join(g.Dir, "anterior", "colmeia-nucleo"), args...); err != nil {
+	pid, err := iniciarSolto(filepath.Join(g.Dir, "anterior", "colmeia-nucleo"), args...)
+	if err != nil {
 		return fmt.Errorf("Não consegui começar a troca: %v", err)
+	}
+	// Antes de este núcleo sair: quem abrir a Colmeia no meio encontra a marca.
+	if err := gravar(filepath.Join(g.Dir, marcaTroca), []byte(fmt.Sprint(pid)), 0o600); err != nil {
+		log.Printf("marcando a troca: %v", err)
 	}
 	g.mudar(func(e *Estado) { e.Estado = Reiniciando })
 	return nil
