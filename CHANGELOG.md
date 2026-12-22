@@ -6,6 +6,7 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e as
 
 ### Adicionado
 
+- **Selecionar e editar no Claude Code:** o texto que você está digitando no terminal do Claude Code se edita como num campo comum. Selecione arrastando, com dois ou três cliques, com Shift e as setas (Ctrl+Shift por palavra, Shift+Home e End) ou tudo com Ctrl+Shift+A; depois digite ou cole por cima, apague com Backspace ou Delete, recorte com Ctrl+X ou copie com Ctrl+C. O Ctrl+Z desfaz. A cópia sai sem o recuo da caixa e sem as quebras que só existem pela largura do terminal. O botão direito tem Copiar, Recortar e Selecionar tudo.
 - **Clicar no texto para editar:** no terminal do Claude Code, clicar em qualquer ponto do texto que você está digitando leva o cursor até ali, em qualquer linha dele, sem andar com as setas. Vale no modo comum e no de tela cheia do Claude Code. Arrastar, dois e três cliques continuam selecionando. Na caixa de mensagem da Colmeia, o clique no texto também não movia o cursor, e agora move.
 - **Copiar do terminal com um clique:** nas respostas do Claude Code, cada bloco de código e cada texto citado aparece destacado no terminal, com uma moldura e o ícone de copiar, e a última resposta de cada vez ganha um ícone que a leva inteira. O que se copia é o original da conversa, sem as quebras de linha e o recuo do terminal, e inteiro mesmo quando só uma parte está na tela. O texto e a resposta levam também a formatação (negrito, listas, tabelas) para colar num e-mail ou documento; no Wayland, vai só o texto.
 

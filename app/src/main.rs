@@ -46,6 +46,7 @@ mod tema;
 mod terminal;
 mod terminal_cheio;
 mod terminal_clique;
+mod terminal_selecao;
 mod visao;
 mod visivel;
 mod voz;
