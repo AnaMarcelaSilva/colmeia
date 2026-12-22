@@ -934,3 +934,91 @@ fn resumo_da_abelha() {
     });
     foto(&mut h, "resumo-da-abelha");
 }
+
+/// A tela principal de verdade, sem núcleo, na tarefa 61. A 63 ganha um
+/// segundo agente, para as fichas aparecerem em tela cheia.
+fn colmeia_na_tarefa() -> Harness<'static, crate::Colmeia> {
+    let mut h = Harness::builder().with_size(egui::vec2(1280.0, 760.0)).with_theme(egui::Theme::Dark).build_eframe(|cc| {
+        let mut app = crate::Colmeia::new(cc, None, Default::default());
+        app.modelo.projetos = crate::dados::projetos_demo();
+        app.modelo.tarefas = tarefas_ficticias();
+        let t = &mut app.modelo.tarefas[2];
+        let mut revisor = t.agentes[0].clone();
+        (revisor.id, revisor.papel) = (631, "revisor".into());
+        t.agentes.push(revisor);
+        app.editor = None;
+        tema::Escolha::Escuro.aplicar(&cc.egui_ctx);
+        app.tela = crate::Tela::Quadro;
+        app.abrir_tarefa(61, None);
+        app
+    });
+    passos(&mut h);
+    h
+}
+
+fn passos(h: &mut Harness<'_, crate::Colmeia>) {
+    for _ in 0..4 {
+        h.step();
+    }
+}
+
+fn na_tarefa(h: &Harness<'_, crate::Colmeia>) -> i64 {
+    match h.state().tela {
+        crate::Tela::Tarefa { id, .. } => id,
+        _ => 0,
+    }
+}
+
+fn foto_da_colmeia(h: &mut Harness<'_, crate::Colmeia>, nome: &str) {
+    let tolerados = if cfg!(windows) { 100 } else { 0 };
+    h.snapshot_options(nome, &SnapshotOptions::default().output_path("tests/fotos").max_failed_pixels(tolerados));
+}
+
+/// O botão põe o terminal em tela cheia; as setas passam entre as tarefas
+/// sem sair dela, e o botão de sair volta para a tarefa com as abas.
+#[test]
+fn terminal_em_tela_cheia() {
+    let mut h = colmeia_na_tarefa();
+    h.get_by_label("Tela cheia").click();
+    passos(&mut h);
+    assert!(h.state().terminal_cheio.ligado);
+    foto_da_colmeia(&mut h, "terminal-tela-cheia");
+
+    h.get_by_label("próxima tarefa").click();
+    passos(&mut h);
+    assert_eq!(na_tarefa(&h), 62);
+    h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::ArrowRight);
+    passos(&mut h);
+    assert_eq!(na_tarefa(&h), 63);
+    assert!(h.state().terminal_cheio.ligado);
+    foto_da_colmeia(&mut h, "terminal-tela-cheia-dois-agentes");
+    h.get_by_label("tarefa anterior").click();
+    passos(&mut h);
+    assert_eq!(na_tarefa(&h), 62);
+
+    h.get_by_label("Sair da tela cheia").click();
+    passos(&mut h);
+    assert!(!h.state().terminal_cheio.ligado);
+    assert_eq!(na_tarefa(&h), 62);
+}
+
+/// F11 entra e sai, Ctrl+Esc só sai da tela cheia (a tarefa fica), e ir
+/// para outra aba também sai.
+#[test]
+fn terminal_em_tela_cheia_pelas_teclas() {
+    let mut h = colmeia_na_tarefa();
+    for sair in [(egui::Modifiers::NONE, egui::Key::F11), (egui::Modifiers::CTRL, egui::Key::Escape), (egui::Modifiers::CTRL, egui::Key::Num5)] {
+        h.state_mut().aba = crate::tarefa::Aba::Terminal;
+        h.key_press(egui::Key::F11);
+        passos(&mut h);
+        assert!(h.state().terminal_cheio.ligado);
+        h.key_press_modifiers(sair.0, sair.1);
+        passos(&mut h);
+        assert!(!h.state().terminal_cheio.ligado, "{sair:?}");
+        assert_eq!(na_tarefa(&h), 61);
+    }
+    // Fora da aba Terminal, F11 não faz nada.
+    h.key_press(egui::Key::F11);
+    passos(&mut h);
+    assert!(!h.state().terminal_cheio.ligado);
+}
