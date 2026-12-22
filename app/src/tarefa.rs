@@ -16,6 +16,7 @@ use eframe::egui::{self, CornerRadius, FontId, Key, Rect, RichText, Sense, Strok
 use super::{CLARAO, Colmeia, Pedido, RespostaNavegador, TITULO_MINIMO, Tela, cartao_de_fim};
 use crate::compositor::Compositor;
 use crate::dados::{AgenteTela, Coluna};
+use crate::plano::Modo;
 use crate::tema::{self, EstadoVisual, TipoAviso, cores, texto_forte};
 use crate::{api, arquivos, descricao, gaveta, sistema, terminal};
 
@@ -362,12 +363,26 @@ impl Colmeia {
         let faixa = Rect::from_min_max(area.min, pos2(area.right(), coluna.top()));
         let visual = if self.demo { EstadoVisual::Trabalhando } else { em_foco.visual() };
         let borda = borda_do_cartao(visual, Compositor::com_foco(ui.ctx()));
+        if !self.demo {
+            let contexto = self.modelo.uso.contextos.get(&foco).map_or(0, |c| c.usado);
+            self.planos.acompanhar(ui.ctx(), &em_foco, contexto);
+        }
         let mut pedidos = if com_fichas { self.fichas(ui, faixa, coluna, borda.color, agentes, foco) } else { Vec::new() };
 
         // O cartão do terminal: o terminal em cima e a caixa de mensagem no pé.
         let altura_msg = self.compositor.altura();
         let terminal_rect = Rect::from_min_max(coluna.min + vec2(8.0, 8.0), pos2(coluna.right() - 8.0, coluna.bottom() - altura_msg - 2.0 * MARGEM_CARTAO));
-        pedidos.push(self.terminal_em_foco(ui, coluna, terminal_rect, borda, &em_foco, agora));
+        // Com um plano, o miolo do cartão é o terminal, o plano ou os dois.
+        let (do_terminal, do_plano) = self.planos.dividir(foco, terminal_rect);
+        match do_terminal {
+            Some(rect) => pedidos.push(self.terminal_em_foco(ui, coluna, rect, borda, &em_foco, agora)),
+            None => {
+                ui.painter().rect(coluna, CornerRadius::same(14), cores().terminal_fundo, borda, StrokeKind::Inside);
+            }
+        }
+        if let Some(rect) = do_plano {
+            self.planos.mostrar(ui, rect, foco);
+        }
         // O aviso do rodapé fica sobre o terminal, sem cobrir a caixa de mensagem.
         self.ancora_aviso = Some(terminal_rect.center_bottom() - vec2(0.0, 16.0));
         let caixa_mensagem =
@@ -396,6 +411,27 @@ impl Colmeia {
             pedidos.push(self.caixa_terminal(ui, caixa, agente));
         }
         self.tratar_pedidos(pedidos.into_iter().flatten().collect(), id, agentes, ui.ctx(), agora);
+    }
+
+    /// Troca entre o terminal, o plano e os dois; com o terminal na tela,
+    /// ele volta a receber o teclado.
+    pub(super) fn mudar_modo_do_plano(&mut self, modo: Modo) {
+        self.planos.modo = modo;
+        if modo != Modo::Plano
+            && let Tela::Tarefa { foco, .. } = self.tela
+            && let Some(t) = self.terminais.get(&foco)
+        {
+            t.focar();
+        }
+    }
+
+    /// Ctrl+Shift+R: passa ao próximo modo (sem plano, nada muda).
+    pub(super) fn proximo_modo_do_plano(&mut self) {
+        if let Tela::Tarefa { foco, .. } = self.tela
+            && self.planos.tem(foco)
+        {
+            self.mudar_modo_do_plano(self.planos.modo.proximo());
+        }
     }
 
     fn tratar_pedidos(&mut self, pedidos: Vec<Pedido>, id: i64, agentes: &[AgenteTela], ctx: &egui::Context, agora: f64) {
@@ -447,6 +483,16 @@ impl Colmeia {
             let mut filho = ui.new_child(egui::UiBuilder::new().max_rect(r));
             if tema::chip_alternar(&mut filho, "Mosaico", self.mosaico).on_hover_text("Ver os outros terminais ao lado do que está em foco").clicked() {
                 self.mosaico = !self.mosaico;
+            }
+            fim = r.left() - 12.0;
+        }
+        // Com um plano do agente em foco: o terminal, o plano ou os dois.
+        if self.planos.tem(foco) {
+            let direita = fim.min(cartao.right());
+            let r = Rect::from_min_max(pos2(direita - crate::plano::LARGURA_MODOS, faixa.top() + 6.0), pos2(direita, faixa.top() + 38.0));
+            let mut filho = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::right_to_left(egui::Align::Center)));
+            if let Some(modo) = crate::plano::escolher_modo(&mut filho, self.planos.modo) {
+                self.mudar_modo_do_plano(modo);
             }
             fim = r.left() - 12.0;
         }
@@ -516,7 +562,7 @@ impl Colmeia {
             }
             // As ações do agente: no ⋯ da ficha em foco e no botão direito de qualquer uma.
             let menu = |ui: &mut egui::Ui, pedido: &mut Option<Pedido>| {
-                let pode_capturar = ativa && pode;
+                let pode_capturar = ativa && pode && !self.planos.so_o_plano(a.id);
                 if tema::opcao_menu_com(ui, "Capturar terminal", Some("Ctrl+Shift+S"), pode_capturar) {
                     *pedido = Some(Pedido::Capturar(a.id));
                     ui.close();

@@ -9,6 +9,7 @@ use eframe::egui::{self, Key, Modifiers, Rect, RichText, pos2, vec2};
 
 use super::{Colmeia, Tela, tarefa::Aba, vizinho};
 use crate::dados::AgenteTela;
+use crate::plano;
 use crate::tema::{self, cores, texto_forte};
 
 /// Altura da faixa de cima.
@@ -26,6 +27,8 @@ pub struct TerminalCheio {
 #[derive(Clone, Copy, PartialEq)]
 enum Clique {
     Passo(isize),
+    /// O terminal, o plano ou os dois (sem as fichas, o seletor fica aqui).
+    Modo(plano::Modo),
     Sair,
 }
 
@@ -97,6 +100,7 @@ impl Colmeia {
                     ctx.request_repaint();
                 }
             }
+            Some(Clique::Modo(modo)) => self.mudar_modo_do_plano(modo),
             Some(Clique::Sair) => {
                 self.sair_do_terminal_cheio(&ctx);
                 // O clique tirou o teclado do terminal: ele volta.
@@ -122,6 +126,12 @@ impl Colmeia {
         sair.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Sair da tela cheia"));
         if sair.on_hover_text("F11 ou Ctrl+Esc").clicked() {
             clique = Some(Clique::Sair);
+        }
+        if agentes.len() == 1 && self.planos.tem(foco) {
+            direita.add_space(8.0);
+            if let Some(modo) = plano::escolher_modo(&mut direita, self.planos.modo) {
+                clique = Some(Clique::Modo(modo));
+            }
         }
         let fim = direita.min_rect().left() - 12.0;
 

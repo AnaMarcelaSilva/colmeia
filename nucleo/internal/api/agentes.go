@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/claudecode"
 	"github.com/AnaMarcelaSilva/colmeia/nucleo/internal/dados"
@@ -34,6 +35,7 @@ func (s *Servidor) rotasAgentes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/agentes/{id}/terminal", s.terminalDoAgente)
 	mux.HandleFunc("GET /v1/agentes/{id}/texto", s.textoDoAgente)
 	mux.HandleFunc("GET /v1/agentes/{id}/conversa", s.conversaDoAgente)
+	mux.HandleFunc("GET /v1/agentes/{id}/plano", s.planoDoAgente)
 	mux.HandleFunc("POST /v1/agentes/{id}/entrada", s.entradaDoAgente)
 }
 
@@ -229,37 +231,76 @@ func (s *Servidor) conversaDoAgente(w http.ResponseWriter, r *http.Request) {
 	if n, err := strconv.Atoi(r.URL.Query().Get("max")); err == nil && n > 0 {
 		maximo = min(n, 2000)
 	}
-	agente, err := s.Banco.Agente(r.Context(), id)
+	vazio := map[string]any{"sessao": false, "mensagens": []sessoes.Mensagem{}}
+	_, caminho, err := s.arquivoDaConversa(r.Context(), id)
 	if err != nil {
 		responderErro(w, err)
 		return
 	}
-	vazio := map[string]any{"sessao": false, "mensagens": []sessoes.Mensagem{}}
-	if agente.Ferramenta != "claude" || !sessoes.IDValido(agente.Sessao) {
+	if caminho == "" {
 		responderJSON(w, vazio)
 		return
 	}
-	tarefa, projeto, perfil, err := s.Banco.Tarefa(r.Context(), agente.TarefaID)
-	if err != nil {
-		responderErro(w, err)
-		return
-	}
-	separada, err := s.pastaSeparada(r.Context(), perfil, "claude")
-	if err != nil {
-		responderErro(w, err)
-		return
-	}
-	configuracao, err := sessoes.PastaDeConfiguracao(separada)
-	if err != nil {
-		responderErro(w, err)
-		return
-	}
-	mensagens, err := sessoes.Mensagens(sessoes.Caminho(configuracao, tarefa.Pasta(projeto), agente.Sessao), maximo)
+	mensagens, err := sessoes.Mensagens(caminho, maximo)
 	if err != nil {
 		responderJSON(w, vazio)
 		return
 	}
 	responderJSON(w, map[string]any{"sessao": true, "mensagens": mensagens})
+}
+
+// arquivoDaConversa é onde o Claude Code guarda a conversa do agente, com a
+// pasta de configuração da conta dele; vazio quando ele usa outra ferramenta.
+func (s *Servidor) arquivoDaConversa(ctx context.Context, id int64) (configuracao, caminho string, err error) {
+	agente, err := s.Banco.Agente(ctx, id)
+	if err != nil || agente.Ferramenta != "claude" || !sessoes.IDValido(agente.Sessao) {
+		return "", "", err
+	}
+	tarefa, projeto, perfil, err := s.Banco.Tarefa(ctx, agente.TarefaID)
+	if err != nil {
+		return "", "", err
+	}
+	separada, err := s.pastaSeparada(ctx, perfil, "claude")
+	if err != nil {
+		return "", "", err
+	}
+	configuracao, err = sessoes.PastaDeConfiguracao(separada)
+	if err != nil {
+		return "", "", err
+	}
+	return configuracao, sessoes.Caminho(configuracao, tarefa.Pasta(projeto), agente.Sessao), nil
+}
+
+// planoDoAgente: GET /v1/agentes/{id}/plano devolve o último plano que o
+// Claude Code do agente escreveu na conversa, em markdown. "tem" vem falso
+// quando não há plano (ou o agente usa outra ferramenta).
+func (s *Servidor) planoDoAgente(w http.ResponseWriter, r *http.Request) {
+	id, err := idDaRota(r)
+	if err != nil {
+		responderErro(w, err)
+		return
+	}
+	configuracao, caminho, err := s.arquivoDaConversa(r.Context(), id)
+	if err != nil {
+		responderErro(w, err)
+		return
+	}
+	plano, tem := sessoes.Plano{}, false
+	if caminho != "" {
+		plano, tem = s.planos.Ler(configuracao, caminho)
+	}
+	if !tem {
+		responderJSON(w, map[string]any{"tem": false})
+		return
+	}
+	quando := ""
+	if alterado := plano.Alterado.Local(); !plano.Alterado.IsZero() {
+		quando = alterado.Format("15:04")
+		if alterado.Format(time.DateOnly) != time.Now().Format(time.DateOnly) {
+			quando = alterado.Format("02/01 15:04")
+		}
+	}
+	responderJSON(w, map[string]any{"tem": true, "texto": plano.Texto, "quando": quando, "cortado": plano.Cortado})
 }
 
 // textoDoAgente: GET /v1/agentes/{id}/texto?linhas=40 devolve as últimas

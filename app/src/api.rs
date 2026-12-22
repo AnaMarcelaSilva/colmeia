@@ -2490,6 +2490,23 @@ pub fn conversa_do_agente(agente: i64, maximo: usize) -> Result<ConversaSessao, 
     chamar("GET", &format!("/v1/agentes/{agente}/conversa?max={maximo}"), None)
 }
 
+/// O último plano que o agente escreveu na conversa, em markdown; `tem`
+/// falso quando não há um. `quando`: a hora em que mudou ("09:11").
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct PlanoAgente {
+    pub tem: bool,
+    #[serde(default)]
+    pub texto: String,
+    #[serde(default)]
+    pub quando: String,
+    #[serde(default)]
+    pub cortado: bool,
+}
+
+pub fn plano_do_agente(agente: i64) -> Result<PlanoAgente, String> {
+    chamar("GET", &format!("/v1/agentes/{agente}/plano"), None)
+}
+
 /// As últimas `linhas` do terminal do agente (o núcleo guarda até 200).
 pub fn texto_do_agente(agente: i64, linhas: usize) -> Result<TextoAgente, String> {
     chamar("GET", &format!("/v1/agentes/{agente}/texto?linhas={linhas}"), None)

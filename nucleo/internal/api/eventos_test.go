@@ -631,4 +631,16 @@ func TestConversaDoAgenteLeOArquivoDaSessao(t *testing.T) {
 	if r["sessao"] != true || len(lista) != 2 || lista[1].(map[string]any)["texto"] != "Olá!" {
 		t.Fatalf("com arquivo: %v", r)
 	}
+	// O plano que o agente escreveu na conversa sai na rota dele.
+	urlPlano := strings.TrimSuffix(url, "/conversa") + "/plano"
+	if _, r := pedirComo(t, tokenTela, "GET", urlPlano, nil); r["tem"] != false {
+		t.Fatalf("sem plano: %v", r)
+	}
+	plano := filepath.Join(t.TempDir(), "plan-for-review.md")
+	os.WriteFile(plano, []byte("# Cupom"), 0o600)
+	conversa, _ := os.ReadFile(caminho)
+	os.WriteFile(caminho, append(conversa, `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Write","input":{"file_path":"`+filepath.ToSlash(plano)+`","content":"x"}}]}}`+"\n"...), 0o600)
+	if _, r := pedirComo(t, tokenTela, "GET", urlPlano, nil); r["tem"] != true || r["texto"] != "# Cupom" || r["quando"] == "" {
+		t.Fatalf("com plano: %v", r)
+	}
 }

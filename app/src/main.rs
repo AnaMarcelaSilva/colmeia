@@ -34,6 +34,7 @@ mod lousa;
 mod mascara;
 mod paginas;
 mod pedido;
+mod plano;
 mod quadro;
 mod registro;
 mod rotinas;
@@ -394,6 +395,8 @@ struct Colmeia {
     /// Arquivos (árvore, buscas e diff) e a Descrição.
     aba: tarefa::Aba,
     mosaico: bool,
+    /// Os planos dos agentes e como a aba Terminal os mostra.
+    planos: plano::Planos,
     /// O terminal da tarefa em tela cheia (F11).
     terminal_cheio: terminal_cheio::TerminalCheio,
     abas_arquivos: HashMap<i64, arquivos::AbaArquivos>,
@@ -521,6 +524,7 @@ impl Colmeia {
             abas_arquivos: HashMap::new(),
             arquivos_ws: HashMap::new(),
             conversas: conversas::Conversas::default(),
+            planos: plano::Planos::default(),
             descricoes: HashMap::new(),
             novidade_na_descricao: HashSet::new(),
             lousas: HashMap::new(),
@@ -659,6 +663,7 @@ impl Colmeia {
         self.tarefa_na_tela = None;
         self.abas_arquivos.clear();
         self.arquivos_ws.clear();
+        self.planos.esquecer();
         self.descricoes.clear();
         self.novidade_na_descricao.clear();
         self.novidade_na_lousa.clear();
@@ -1274,7 +1279,8 @@ impl Colmeia {
         let (foco, tarefa) = match self.tela {
             // Fora da aba Terminal, o terminal em foco não aparece: ritmo de fundo.
             Tela::Tarefa { id, .. } if !self.na_aba(id, tarefa::Aba::Terminal) => (None, None),
-            Tela::Tarefa { id, foco } => (Some(foco), self.modelo.tarefas.iter().find(|t| t.id == id)),
+            // Só com o plano na tela, também.
+            Tela::Tarefa { id, foco } => (Some(foco).filter(|f| !self.planos.so_o_plano(*f)), self.modelo.tarefas.iter().find(|t| t.id == id)),
             _ => (None, None),
         };
         for (&i, t) in &self.terminais {
@@ -2825,12 +2831,14 @@ impl Colmeia {
             && let Tela::Tarefa { id, foco } = self.tela
             && foco != 0
         {
-            if self.na_aba(id, tarefa::Aba::Terminal) {
-                self.capturar(foco, id);
-            } else {
-                // A captura sairia com outra aba no lugar do terminal.
-                let agora = ctx.input(|i| i.time);
+            // A captura sairia com outra aba (ou o plano) no lugar do terminal.
+            let agora = ctx.input(|i| i.time);
+            if !self.na_aba(id, tarefa::Aba::Terminal) {
                 self.avisar(TipoAviso::Alerta, "Volte à aba Terminal para capturar", agora);
+            } else if self.planos.so_o_plano(foco) {
+                self.avisar(TipoAviso::Alerta, "Mostre o terminal para capturar", agora);
+            } else {
+                self.capturar(foco, id);
             }
         }
         // Na tela Arquivos do workspace, as mesmas buscas da aba.
@@ -2895,6 +2903,10 @@ impl Colmeia {
             }
             if atalho(Key::E) {
                 self.alternar_aba(id, tarefa::Aba::Arquivos, ctx);
+            }
+            // Ctrl+Shift+R: terminal, plano ou os dois lado a lado.
+            if self.na_aba(id, tarefa::Aba::Terminal) && atalho(Key::R) {
+                self.proximo_modo_do_plano();
             }
             self.atalho_do_ditado(id, ctx);
             if atalho(Key::B) && self.modelo.navegadores.contains(&id) {
