@@ -1093,3 +1093,29 @@ fn plano_na_tarefa_e_em_tela_cheia() {
     assert!(h.state().planos.so_o_plano(610));
     foto_da_colmeia(&mut h, "terminal-tela-cheia-plano");
 }
+
+/// Os trechos da resposta com a moldura e o botão. Clicar copia o original:
+/// o comando que o terminal partiu em duas linhas vai numa só.
+#[test]
+fn copiar_do_terminal() {
+    use crate::copiar::testes::{NO_TERMINAL, da_resposta};
+    let mut terminal = None;
+    let trechos = std::sync::Arc::new(da_resposta());
+    let mut h = harness(900.0, 960.0, move |ui| {
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().terminal_fundo);
+        let t = terminal.get_or_insert_with(|| crate::terminal::TerminalAgente::de_teste(ui.ctx(), NO_TERMINAL));
+        t.destacar(trechos.clone());
+        t.mostrar(ui, 13.0, true);
+    });
+    h.run();
+    foto(&mut h, "copiar-do-terminal");
+    h.get_all_by_label("Copiar o código").next().expect("o primeiro código").click();
+    h.step();
+    let copiado = h.output().platform_output.commands.iter().find_map(|c| match c {
+        egui::OutputCommand::CopyText(t) => Some(t.clone()),
+        _ => None,
+    });
+    let copiado = copiado.expect("copiou");
+    assert_eq!(copiado.lines().count(), 2);
+    assert!(copiado.lines().nth(1).is_some_and(|l| l.starts_with("npm test") && l.ends_with("--maxWorkers=2")));
+}

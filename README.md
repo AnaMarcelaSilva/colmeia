@@ -73,7 +73,7 @@ Uma tarefa pode ter vários agentes, de ferramentas diferentes, lado a lado no m
 
 A tarefa abre em abas:
 
-- **Terminal**: os agentes em fichas, com o contexto usado de cada um, e o mosaico a um clique.
+- **Terminal**: os agentes em fichas, com o contexto usado de cada um, e o mosaico a um clique. Nas respostas do Claude Code, o código e os textos citados aparecem destacados, com o ícone de copiar.
 - **Arquivos**: a pasta da tarefa em modo somente leitura, com busca por nome e por texto e o que o agente mudou contra a branch base. Daí dá para enviar a branch e abrir o PR.
 - **Lousa**, **Navegador e Play**, **Descrição** (o que o agente escreveu ao terminar) e **Linha do tempo**.
 

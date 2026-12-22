@@ -18,6 +18,7 @@ use alacritty_terminal::vte::ansi::{Color, NamedColor, Processor};
 use eframe::egui::{self, Color32, FontId, Sense, text::LayoutJob, text::TextFormat};
 use tungstenite::Message;
 
+use crate::copiar::{self, Destaques};
 use crate::tema::{self, cores};
 use crate::terminal_clique;
 
@@ -60,6 +61,8 @@ pub struct TerminalAgente {
     /// Terminal com tamanho próprio (o do Play): não decide o tamanho dos
     /// terminais dos agentes nem nasce no deles.
     independente: bool,
+    /// Os trechos da conversa que se copiam com um clique.
+    destaques: Destaques,
 }
 
 /// Tamanho do terminal em foco (colunas << 16 | linhas), ou 0 enquanto nenhum
@@ -154,7 +157,18 @@ impl TerminalAgente {
             ctx,
             bytes,
             independente,
+            destaques: Destaques::default(),
         }
+    }
+
+    /// Um terminal sem núcleo com a saída já escrita, para as fotos.
+    #[cfg(test)]
+    pub fn de_teste(ctx: &egui::Context, saida: &str) -> Self {
+        let mut t = Self::conectar_com("teste".into(), ctx.clone(), Arc::default(), TEMPO_REAL, Some((90, 60)), true);
+        t.redesenhou = true;
+        let mut leitor: Processor = Processor::new();
+        leitor.advance(&mut *t.term.lock().unwrap(), saida.replace('\n', "\r\n").as_bytes());
+        t
     }
 
     fn mandar(&self, msg: ParaNucleo) {
@@ -166,6 +180,11 @@ impl TerminalAgente {
     /// Colunas e linhas do terminal agora.
     pub fn tamanho(&self) -> (u16, u16) {
         (self.tamanho.0.min(u16::MAX as usize) as u16, self.tamanho.1.min(u16::MAX as usize) as u16)
+    }
+
+    /// Os trechos da conversa do agente que ganham o botão de copiar.
+    pub fn destacar(&mut self, trechos: Arc<Vec<copiar::Trecho>>) {
+        self.destaques.trocar(trechos);
     }
 
     /// O retângulo onde o terminal foi desenhado no último quadro (para a captura).
@@ -351,6 +370,17 @@ impl TerminalAgente {
             self.ler_teclado(ui, &mut term);
         }
 
+        // Os trechos que se copiam: a moldura vai por baixo do texto.
+        if em_foco && !self.destaques.vazio() {
+            let grade = copiar::Grade { origem: rect.min + egui::vec2(margem, margem), letra, direita: rect.right() - margem };
+            let mut filho = ui.new_child(egui::UiBuilder::new().id_salt("copiar").max_rect(rect));
+            filho.set_clip_rect(rect.intersect(ui.clip_rect()));
+            if self.destaques.mostrar(&mut filho, resposta.id, linhas_da_tela(&term), &grade) {
+                // Copiar não tira o teclado do terminal.
+                ui.memory_mut(|m| m.request_focus(resposta.id));
+            }
+        }
+
         // Uma linha de texto por linha da tela, juntando trechos da mesma cor.
         let conteudo = term.renderable_content();
         let deslocamento = conteudo.display_offset as i32;
@@ -487,6 +517,18 @@ impl TerminalAgente {
             self.mandar(ParaNucleo::Digitacao(saida));
         }
     }
+}
+
+/// O texto de cada linha que está na tela, contando a rolagem.
+fn linhas_da_tela(term: &Term<Ouvinte>) -> Vec<String> {
+    let grade = term.grid();
+    let deslocamento = grade.display_offset() as i32;
+    let da_linha = |l: i32| {
+        let linha = &grade[Line(l - deslocamento)];
+        let celulas = (0..grade.columns()).map(|c| &linha[Column(c)]);
+        celulas.filter(|c| !c.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)).map(|c| c.c).collect()
+    };
+    (0..grade.screen_lines() as i32).map(da_linha).collect()
 }
 
 /// O que uma tecla especial manda para o programa do terminal, como num xterm.

@@ -1,0 +1,47 @@
+[38;5;248m[48;5;236m❯ [38;5;231mCorrige o cupom[39m
+
+[38;5;231m[49m●[39m Pronto. O cupom agora para no [1msubtotal[0m do carrinho, e o [38;5;153maplicarCupom[39m devolve a sobra.
+
+  Rode isto na pasta do projeto:
+
+  [36mcd[39m ~/projetos/loja-web && npm install
+  npm [36mtest[39m -- desconto --coverage --reporter=verbose
+  --testPathPattern=[31m"carrinho|cupom|pagamento"[39m --maxWorkers=2
+
+  A função ficou assim:
+
+  [94mexport[39m [94mfunction[39m [33maplicarCupom[39m([36msubtotal[39m: [36mnumber[39m, [36mcupom[39m: [94mCupom[39m) {
+    [94mconst[39m desconto = [94mMath[39m.[33mmin[39m(cupom.valor, subtotal);
+
+    [94mif[39m (desconto === [32m0[39m) {
+      [94mreturn[39m { [36mtotal[39m: subtotal, [36msobra[39m: cupom.valor };
+    }
+          [94mreturn[39m { [36mtotal[39m: subtotal - desconto };
+  }
+
+  1. Num item de lista:
+
+  [94mSELECT[39m id, total [94mFROM[39m pedidos;
+
+  Mensagem para o cliente:
+
+  [2m▎[0m [3mOi, tudo bem? Corrigimos o cupom que deixava o total [1mnegativo[0;3m. Pode testar de novo na
+[0m  [2m▎[0m [3mpágina do carrinho, por favor?[0m
+  [2m▎[0m
+  [2m▎[0m [3mQualquer coisa, me chame.[0m
+
+  ┌─────────────┬──────────┬────────┐
+  │    Caso     │  Antes   │ Depois │
+  ├─────────────┼──────────┼────────┤
+  │ Cupom maior │ negativo │ zero   │
+  └─────────────┴──────────┴────────┘
+
+  Sem linguagem:
+
+  [38;5;153mlinha um[39m
+
+
+
+
+
+
