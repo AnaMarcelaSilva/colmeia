@@ -4,11 +4,14 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e as
 
 ## [Não lançado]
 
+### Adicionado
+
+- **Copiar do terminal com um clique:** nas respostas do Claude Code, cada bloco de código e cada texto citado aparece destacado no terminal, com uma moldura e o ícone de copiar, e a última resposta de cada vez ganha um ícone que a leva inteira. O que se copia é o original da conversa, sem as quebras de linha e o recuo do terminal, e inteiro mesmo quando só uma parte está na tela. O texto e a resposta levam também a formatação (negrito, listas, tabelas) para colar num e-mail ou documento; no Wayland, vai só o texto.
+
 ## [0.6.0] · 22/12/2026
 
 ### Adicionado
 
-- **Copiar do terminal com um clique:** nas respostas do Claude Code, cada bloco de código e cada texto citado aparece destacado no terminal, com uma moldura e o ícone de copiar, e a última resposta de cada vez ganha um ícone que a leva inteira. O que se copia é o original da conversa, sem as quebras de linha e o recuo do terminal, e inteiro mesmo quando só uma parte está na tela. O texto e a resposta levam também a formatação (negrito, listas, tabelas) para colar num e-mail ou documento; no Wayland, vai só o texto.
 - **O plano do agente fácil de ler:** quando o Claude Code escreve um plano, a aba Terminal ganha o seletor Terminal, Plano e Dividida (ou Ctrl+Shift+R). O plano aparece como um documento, com títulos, listas, tabelas e código formatados, o índice ao lado, o Aa da leitura (tema, letra e largura) e Copiar, e acompanha as mudanças que o agente faz nele. A caixa de mensagem continua embaixo, para comentar enquanto você lê. No núcleo, `GET /v1/agentes/{id}/plano`.
 - **Terminal em tela cheia:** na aba Terminal da tarefa, o botão "Tela cheia" ou o F11 deixa só o terminal e a caixa de mensagem na tela inteira, sem a barra lateral, o cabeçalho e as abas. Em cima, uma faixa fina mostra a tarefa e o estado do agente, com as setas que passam para a anterior e a próxima tarefa com agente (as mesmas do Alt+← e Alt+→) sem sair da tela cheia. F11, Ctrl+Esc ou "Sair da tela cheia" voltam.
 
