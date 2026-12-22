@@ -6,6 +6,7 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e as
 
 ### Adicionado
 
+- **Clicar no texto para editar:** no terminal do Claude Code, clicar em qualquer ponto do texto que você está digitando leva o cursor até ali, em qualquer linha dele, sem andar com as setas. Vale no modo comum e no de tela cheia do Claude Code. Arrastar, dois e três cliques continuam selecionando. Na caixa de mensagem da Colmeia, o clique no texto também não movia o cursor, e agora move.
 - **Copiar do terminal com um clique:** nas respostas do Claude Code, cada bloco de código e cada texto citado aparece destacado no terminal, com uma moldura e o ícone de copiar, e a última resposta de cada vez ganha um ícone que a leva inteira. O que se copia é o original da conversa, sem as quebras de linha e o recuo do terminal, e inteiro mesmo quando só uma parte está na tela. O texto e a resposta levam também a formatação (negrito, listas, tabelas) para colar num e-mail ou documento; no Wayland, vai só o texto.
 
 ## [0.6.0] · 22/12/2026

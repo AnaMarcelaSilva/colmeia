@@ -20,6 +20,7 @@ use tungstenite::Message;
 
 use crate::copiar::{self, Destaques};
 use crate::tema::{self, cores};
+use crate::terminal_clique;
 
 /// O que separa as palavras no clique duplo.
 const SEPARADORES: &str = ",│`|\"' ()[]{}<>\t";
@@ -320,8 +321,9 @@ impl TerminalAgente {
             }
         }
         // Seleção com o mouse, como nos terminais comuns: arrastar seleciona,
-        // dois cliques pegam a palavra e três a linha. Os cliques nunca vão
-        // para o programa, então funciona mesmo quando ele pediu o mouse.
+        // dois cliques pegam a palavra e três a linha. Isso nunca vai para o
+        // programa, então funciona mesmo quando ele pediu o mouse; só o clique
+        // simples no texto que está sendo digitado vai, e leva o cursor até ali.
         let deslocamento = term.grid().display_offset();
         let celula = |pos| celula_em(pos, rect, letra, self.tamanho, deslocamento);
         if resposta.drag_started() {
@@ -337,6 +339,13 @@ impl TerminalAgente {
             }
         } else if resposta.clicked() {
             term.selection = None;
+            if em_foco
+                && ui.input(|i| i.modifiers.is_none())
+                && let Some(pos) = resposta.interact_pointer_pos()
+                && let Some(seq) = terminal_clique::mover_cursor(&term, celula(pos).0)
+            {
+                self.mandar(ParaNucleo::Digitacao(seq));
+            }
         }
         if resposta.dragged()
             && let (Some(selecao), Some(pos)) = (term.selection.as_mut(), resposta.interact_pointer_pos())

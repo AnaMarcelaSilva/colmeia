@@ -458,8 +458,11 @@ impl Compositor {
             }
             self.aviso_historico = None;
         }
-        // Clicar na folga da caixa também leva o teclado para o campo.
-        if ui.interact(area_campo, id.with("folga"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::Text).clicked() {
+        // Clicar na folga da caixa também leva o teclado para o campo. Só na
+        // sobra embaixo dele: por cima do texto, engolia o clique e o cursor
+        // não ia para onde se clicou.
+        let folga = area_campo.with_min_y(resposta_campo.rect.bottom());
+        if folga.is_positive() && ui.interact(folga, id.with("folga"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::Text).clicked() {
             ui.memory_mut(|m| m.request_focus(id));
         }
 
@@ -839,6 +842,29 @@ mod testes {
         quadro(&ctx, &mut c, vec![Event::Text("oi".into())], true);
         assert!(quadro(&ctx, &mut c, vec![tecla(Modifiers::CTRL)], true).is_none());
         assert_eq!(c.rascunho, "oi\n");
+    }
+
+    #[test]
+    fn clicar_no_texto_leva_o_cursor_ate_ali() {
+        let ctx = egui::Context::default();
+        tema::instalar(&ctx);
+        let mut c = Compositor { focar: true, ..Default::default() };
+        quadro(&ctx, &mut c, vec![], true);
+        quadro(&ctx, &mut c, vec![Event::Text("fim da frase".into())], true);
+        let clicar = |c: &mut Compositor, pos: egui::Pos2| {
+            let botao = |pressed| Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            quadro(&ctx, c, vec![Event::PointerMoved(pos)], true);
+            quadro(&ctx, c, vec![botao(true)], true);
+            quadro(&ctx, c, vec![botao(false)], true);
+        };
+        // Logo no começo da primeira letra.
+        clicar(&mut c, egui::pos2(29.0, 35.0));
+        quadro(&ctx, &mut c, vec![Event::Text("O ".into())], true);
+        assert_eq!(c.rascunho, "O fim da frase");
+        // Na folga embaixo do texto, o teclado continua no campo.
+        ctx.memory_mut(|m| m.surrender_focus(egui::Id::new(ID)));
+        clicar(&mut c, egui::pos2(300.0, 57.0));
+        assert!(Compositor::com_foco(&ctx));
     }
 
     #[test]
