@@ -10,8 +10,13 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e as
 
 ### Adicionado
 
+- **O agente mostra o plano sozinho:** o agente do Claude Code ganhou as ferramentas `mostrar_plano`, `ler_plano` e `atualizar_plano`. Ao pedir um plano, ou para mostrar ou expandir um, ele abre direto na visualização de leitura, ao lado do terminal, sem criar nem trocar arquivo do projeto. Uma correção atualiza o plano que já está na tela.
 - **Clicar no texto para editar:** no terminal do Claude Code, clicar em qualquer ponto do texto que você está digitando leva o cursor até ali, em qualquer linha dele, sem andar com as setas. Vale no modo comum e no de tela cheia do Claude Code. Arrastar, dois e três cliques continuam selecionando. Na caixa de mensagem da Colmeia, o clique no texto também não movia o cursor, e agora move.
 - **Copiar do terminal com um clique:** nas respostas do Claude Code, cada bloco de código e cada texto citado aparece destacado no terminal, com uma moldura e o ícone de copiar, e a última resposta de cada vez ganha um ícone que a leva inteira. O que se copia é o original da conversa, sem as quebras de linha e o recuo do terminal, e inteiro mesmo quando só uma parte está na tela. O texto e a resposta levam também a formatação (negrito, listas, tabelas) para colar num e-mail ou documento; no Wayland, vai só o texto.
+
+### Alterado
+
+- **Sem o painel dividido do Claude Code:** nos agentes que a Colmeia abre, o painel de plano que o Claude Code desenha dentro do terminal fica desligado, e o `/plan` volta a ser o modo de planejamento. O plano novo abre na visualização da Colmeia; a configuração do seu `~/.claude` não muda. Vale para agentes iniciados depois de atualizar.
 
 ## [0.6.0] · 22/12/2026
 

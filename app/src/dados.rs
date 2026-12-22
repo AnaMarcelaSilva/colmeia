@@ -395,6 +395,8 @@ pub enum Efeito {
     PedidoRespondido { tarefa: i64, agente: i64, titulo: String },
     /// Um agente pediu uma consulta ao banco: o aviso único de chegada.
     PedidoDeConsulta { tarefa: i64, agente: i64, texto: String },
+    /// O plano do agente mudou; `abrir`: a tela passa a mostrá-lo.
+    Plano { agente: i64, abrir: bool },
     /// As conexões de banco do perfil mudaram (ou houve consulta numa delas).
     Conexoes { conexao: i64, consulta: bool },
 }
@@ -449,6 +451,9 @@ pub enum Evento {
         #[serde(default)]
         semana: Option<api::LimiteUso>,
     },
+    /// O agente mostrou (ou corrigiu) o plano dele com a ferramenta da Colmeia.
+    #[serde(rename = "agente.plano")]
+    AgentePlano { seq: u64, agente_id: i64, abrir: bool },
     /// O núcleo pediu ao agente a frase da reunião (ou terminou de esperar).
     #[serde(rename = "tarefa.frase")]
     TarefaFrase { seq: u64, tarefa_id: i64, escrevendo: bool },
@@ -751,6 +756,7 @@ impl Evento {
             | Evento::AgenteTerminou { seq, .. }
             | Evento::AgenteEstado { seq, .. }
             | Evento::AgenteUso { seq, .. }
+            | Evento::AgentePlano { seq, .. }
             | Evento::TarefaFrase { seq, .. }
             | Evento::AnexoAdicionado { seq, .. }
             | Evento::PaginaMudou { seq, .. }
@@ -812,6 +818,7 @@ impl Evento {
                     | Evento::Recarregar
                     | Evento::AgenteEstado { .. }
                     | Evento::AgenteUso { .. }
+                    | Evento::AgentePlano { .. }
                     | Evento::TarefaFrase { .. }
                     | Evento::Desconhecido
             ),
@@ -1065,6 +1072,7 @@ impl Modelo {
                     self.frases.remove(&tarefa_id);
                 }
             }
+            Evento::AgentePlano { agente_id, abrir, .. } => efeitos.push(Efeito::Plano { agente: agente_id, abrir }),
             Evento::AgenteUso { agente_id, contexto, cinco_horas, semana, .. } => {
                 match contexto {
                     Some(c) => self.uso.contextos.insert(agente_id, c),

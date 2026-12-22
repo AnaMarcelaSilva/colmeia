@@ -52,7 +52,7 @@ const NotaDaily = "A nota da daily é o que o usuário lê na reunião, num slid
 const NotaSprint = "A nota da sprint (tipo sprint) é a lista do que a tarefa fez na sprint inteira; o quadro da reunião de sprint sai dela, item por item, e não da daily. " +
 	"Primeira linha, a frase para quem não é técnico. Depois, as seções: cada uma numa linha só em negrito (**Tributação**), com os itens dela embaixo, um por linha, numerados na ordem da sprint, " +
 	"cada um com o estado na frente (✅ feito, ➖ decidido não fazer, com quem foi decidido, ⏳ em andamento). Cada seção vira uma seção do quadro, com todos os itens. " +
-	"Por último, sem seção, um item começando com Falta. Mantenha a lista completa: ao avançar, atualize o estado do item com escrever_nota (tipo sprint) em vez de acrescentar só o último passo. " +
+	"Por último, sem seção, um item começando com Falta. Ao avançar, atualize o estado do item com escrever_nota (tipo sprint) em vez de acrescentar só o último passo. " +
 	"Mesmo estilo da daily: substantivo do que foi feito, o novo dito como novo, sem arquivo, função, commit ou caminho."
 
 // ExemploNotaDaily é uma nota no formato, com um projeto fictício.

@@ -280,16 +280,12 @@ func (s *Servidor) planoDoAgente(w http.ResponseWriter, r *http.Request) {
 		responderErro(w, err)
 		return
 	}
-	configuracao, caminho, err := s.arquivoDaConversa(r.Context(), id)
+	plano, err := s.planoAtual(r.Context(), id)
 	if err != nil {
 		responderErro(w, err)
 		return
 	}
-	plano, tem := sessoes.Plano{}, false
-	if caminho != "" {
-		plano, tem = s.planos.Ler(configuracao, caminho)
-	}
-	if !tem {
+	if plano.Texto == "" {
 		responderJSON(w, map[string]any{"tem": false})
 		return
 	}
@@ -300,7 +296,7 @@ func (s *Servidor) planoDoAgente(w http.ResponseWriter, r *http.Request) {
 			quando = alterado.Format("02/01 15:04")
 		}
 	}
-	responderJSON(w, map[string]any{"tem": true, "texto": plano.Texto, "quando": quando, "cortado": plano.Cortado})
+	responderJSON(w, map[string]any{"tem": true, "texto": plano.Texto, "quando": quando, "cortado": plano.Cortado, "vez": plano.Vez})
 }
 
 // textoDoAgente: GET /v1/agentes/{id}/texto?linhas=40 devolve as últimas
