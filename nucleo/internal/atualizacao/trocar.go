@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,6 +25,32 @@ const (
 	esperaResposta = 20 * time.Second
 )
 
+// marcaTroca guarda o pid do programa da troca enquanto ela dura. Um núcleo
+// aberto no meio (a pessoa abriu a Colmeia de novo) tomaria o canal e o banco.
+const marcaTroca = "trocando"
+
+// VariavelNaTroca diz ao núcleo que foi a própria troca que o abriu.
+const VariavelNaTroca = "COLMEIA_NA_TROCA"
+
+// errOutroNucleo: outro núcleo tomou o canal no meio da troca.
+var errOutroNucleo = errors.New("outra Colmeia abriu no meio da troca")
+
+// EmTroca diz se há uma troca de versão em andamento nesta pasta de dados.
+// Uma marca velha, ou de um programa que já saiu, não conta.
+func EmTroca(dirDados string) bool {
+	caminho := filepath.Join(dirDados, "atualizacao", marcaTroca)
+	info, err := os.Stat(caminho)
+	if err != nil || time.Since(info.ModTime()) > esperaSaida+3*esperaResposta {
+		return false
+	}
+	bruto, err := os.ReadFile(caminho)
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(bruto)))
+	return err == nil && pid > 0 && processoVivo(pid)
+}
+
 // Trocar é o programa à parte que faz a troca (colmeia-nucleo --trocar):
 // espera o núcleo de pid sair, põe os programas novos no lugar, abre o
 // núcleo novo e confere se ele responde com a versão nova. Se não
@@ -34,6 +61,7 @@ func Trocar(dir string, pid int, abrirTela bool) error {
 		defer registro.Close()
 		log.SetOutput(registro)
 	}
+	defer os.Remove(filepath.Join(dir, marcaTroca))
 	bruto, err := os.ReadFile(filepath.Join(dir, "pendente.json"))
 	if err != nil {
 		return fmt.Errorf("sem troca pendente: %w", err)
@@ -50,12 +78,26 @@ func Trocar(dir string, pid int, abrirTela bool) error {
 	}
 
 	nova, anterior := filepath.Join(dir, "nova"), filepath.Join(dir, "anterior")
-	err = trocarProgramas(nova, p.DirBin)
-	if err == nil {
-		err = abrirNucleo(p.DirBin, p.Para)
+	if canalOcupado() {
+		err = errOutroNucleo
+	} else if err = trocarProgramas(nova, p.DirBin); err == nil {
+		if err = abrirNucleo(p.DirBin, p.Para); err != nil && canalOcupado() {
+			err = errOutroNucleo
+		}
 	}
 	r := resultado{OK: err == nil, De: p.De, Para: p.Para}
-	if err != nil {
+	if errors.Is(err, errOutroNucleo) {
+		// O outro núcleo está com o banco aberto: trocar o arquivo por baixo
+		// dele perderia tudo o que ele gravasse depois. O núcleo novo não
+		// chegou ao banco (sem o canal, ele sai antes), então só os programas
+		// voltam, e a versão continua sendo oferecida.
+		log.Printf("%v; a %s continua", err, p.De)
+		r.Erro, r.Interrompida = err.Error(), true
+		if err := trocarProgramas(anterior, p.DirBin); err != nil {
+			log.Printf("devolvendo os programas: %v", err)
+		}
+		abrirTela = false // quem abriu o outro núcleo já tem a tela
+	} else if err != nil {
 		log.Printf("a versão %s falhou (%v); voltando para a %s", p.Para, err, p.De)
 		r.Erro = err.Error()
 		gravar(filepath.Join(dir, "falhou"), []byte(p.Para+"\n"), 0o600)
@@ -76,7 +118,7 @@ func Trocar(dir string, pid int, abrirTela bool) error {
 	os.Remove(filepath.Join(dir, "pendente.json"))
 	os.RemoveAll(nova)
 	if abrirTela {
-		if err := iniciarSolto(filepath.Join(p.DirBin, "colmeia")); err != nil {
+		if _, err := iniciarSolto(filepath.Join(p.DirBin, "colmeia")); err != nil {
 			log.Printf("abrindo a tela: %v", err)
 		}
 	}
@@ -141,6 +183,7 @@ func devolverBanco(copia, dirDados string) error {
 func abrirNucleo(dirBin, versao string) error {
 	comando := exec.Command(filepath.Join(dirBin, "colmeia-nucleo"))
 	soltar(comando)
+	comando.Env = append(os.Environ(), VariavelNaTroca+"=1")
 	if err := comando.Start(); err != nil {
 		return err
 	}
@@ -164,6 +207,21 @@ func abrirNucleo(dirBin, versao string) error {
 	comando.Process.Kill()
 	<-saiu
 	return errors.New("o núcleo novo não respondeu")
+}
+
+// canalOcupado diz se há um núcleo escutando no canal, mesmo que ainda não
+// responda (ele escuta antes de abrir o banco).
+func canalOcupado() bool {
+	dir, err := canal.Diretorio()
+	if err != nil {
+		return false
+	}
+	c, err := net.DialTimeout("unix", filepath.Join(dir, canal.NomeSocket), 300*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
 }
 
 // versaoNoCanal pergunta a versão ao núcleo que está no canal.

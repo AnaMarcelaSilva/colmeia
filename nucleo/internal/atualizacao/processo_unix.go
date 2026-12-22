@@ -16,13 +16,13 @@ func soltar(comando *exec.Cmd) {
 	comando.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 }
 
-func iniciarSolto(caminho string, args ...string) error {
+func iniciarSolto(caminho string, args ...string) (pid int, err error) {
 	comando := exec.Command(caminho, args...)
 	soltar(comando)
 	if err := comando.Start(); err != nil {
-		return err
+		return 0, err
 	}
 	// Quem abriu sai logo; o sistema recolhe o processo depois.
 	go comando.Wait()
-	return nil
+	return comando.Process.Pid, nil
 }

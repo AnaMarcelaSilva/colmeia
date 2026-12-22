@@ -85,6 +85,18 @@ func main() {
 		*quantidade = 0
 	}
 
+	dirDados, err := dados.Diretorio()
+	if err != nil {
+		log.Fatalf("sem diretório de dados: %v", err)
+	}
+	// No meio de uma troca de versão, só a troca abre o núcleo: outro tomaria
+	// o canal e o banco dela. A tela que pediu este liga no novo sozinha.
+	naTroca := os.Getenv(atualizacao.VariavelNaTroca) != ""
+	os.Unsetenv(atualizacao.VariavelNaTroca)
+	if !naTroca && atualizacao.EmTroca(dirDados) {
+		log.Fatal("a Colmeia está trocando de versão e abre sozinha em seguida")
+	}
+
 	listener, token, fechar, err := canal.Abrir()
 	if errors.Is(err, canal.ErrEmUso) {
 		log.Fatal("já existe um núcleo da Colmeia rodando")
@@ -94,10 +106,6 @@ func main() {
 	}
 	defer fechar()
 
-	dirDados, err := dados.Diretorio()
-	if err != nil {
-		log.Fatalf("sem diretório de dados: %v", err)
-	}
 	// O que o núcleo registra vai também para nucleo.log na pasta de dados:
 	// aberto pela tela, o stderr dele é o nada, e sem isso um pedido lento
 	// ou um erro some sem rastro.
