@@ -43,6 +43,7 @@ mod tarefa;
 mod teclas;
 mod tema;
 mod terminal;
+mod terminal_cheio;
 mod visao;
 mod visivel;
 mod voz;
@@ -396,6 +397,8 @@ struct Colmeia {
     mosaico: bool,
     /// Os planos dos agentes e como a aba Terminal os mostra.
     planos: plano::Planos,
+    /// O terminal da tarefa em tela cheia (F11).
+    terminal_cheio: terminal_cheio::TerminalCheio,
     abas_arquivos: HashMap<i64, arquivos::AbaArquivos>,
     /// A tela Arquivos de cada workspace.
     arquivos_ws: HashMap<i64, arquivos::AbaArquivos>,
@@ -517,6 +520,7 @@ impl Colmeia {
             tela_avisada: None,
             aba: tarefa::Aba::Terminal,
             mosaico: false,
+            terminal_cheio: Default::default(),
             abas_arquivos: HashMap::new(),
             arquivos_ws: HashMap::new(),
             conversas: conversas::Conversas::default(),
@@ -2855,6 +2859,7 @@ impl Colmeia {
         // Alt+↓/↑: o próximo (ou o anterior) terminal desta tarefa; Alt+→/←: a
         // próxima (ou a anterior) tarefa com agente. Saem da fila antes do
         // terminal, então valem com ou sem foco nele.
+        self.atalho_do_terminal_cheio(ctx);
         if let Tela::Tarefa { id, foco } = self.tela {
             let alt = |tecla| ctx.input_mut(|i| i.consume_key(Modifiers::ALT, tecla));
             let agente = if alt(Key::ArrowDown) {
@@ -2881,8 +2886,7 @@ impl Colmeia {
                 self.foco_pendente = Some(proximo);
             }
             if let Some(passo) = tarefa
-                && let Some(outra) = vizinho(&self.tarefas_com_terminal(id), id, passo)
-                && outra != id
+                && let Some(outra) = self.tarefa_vizinha(id, passo)
             {
                 self.abrir_tarefa(outra, None);
             }
@@ -3697,6 +3701,7 @@ impl eframe::App for Colmeia {
         self.receber_capturas(agora);
         self.receber_navegador(agora);
         self.atalhos(&ctx);
+        self.conferir_terminal_cheio(&ctx);
         self.ao_fechar(&ctx);
         self.ajustar_ritmos();
         self.ancora_aviso = None;
@@ -3819,13 +3824,19 @@ impl eframe::App for Colmeia {
         let cartao = tema::rect_cartao_principal(janela, largura);
         tema::cartao_principal(ui.painter(), tema::rect_cartao_principal(janela, lateral::TRILHO));
 
+        // Com o terminal em tela cheia, nem a barra lateral nem o topo.
+        let cheio = self.terminal_cheio.ligado;
         let mut saida = lateral::Saida::default();
-        egui::Panel::left("lateral")
-            .exact_size(largura)
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(egui::Frame::new())
-            .show(ui, |ui| saida = self.mostrar_lateral(ui, agora, &linha, rodando));
+        if cheio {
+            ui.painter().rect_filled(janela, CornerRadius::ZERO, p.fundo);
+        } else {
+            egui::Panel::left("lateral")
+                .exact_size(largura)
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(egui::Frame::new())
+                .show(ui, |ui| saida = self.mostrar_lateral(ui, agora, &linha, rodando));
+        }
         let caixa_abelha = saida.abelha;
         let abelha_clicada = self.tratar_lateral(saida.acoes, &ctx);
         if matches!(self.tela, Tela::Entrada(_)) {
@@ -3835,10 +3846,12 @@ impl eframe::App for Colmeia {
         // As margens de dentro dos painéis somam a distância do cartão até a janela.
         let m = tema::MARGEM_MOLDURA as i8;
         let com_faixa = self.faixa_nucleo(ui);
-        egui::Panel::top("topo")
-            .show_separator_line(false)
-            .frame(egui::Frame::new().inner_margin(egui::Margin { left: 20, right: 20 + m, top: if com_faixa { 10 } else { 10 + m }, bottom: 10 }))
-            .show(ui, |ui| self.topo(ui, agora, resumo));
+        if !cheio {
+            egui::Panel::top("topo")
+                .show_separator_line(false)
+                .frame(egui::Frame::new().inner_margin(egui::Margin { left: 20, right: 20 + m, top: if com_faixa { 10 } else { 10 + m }, bottom: 10 }))
+                .show(ui, |ui| self.topo(ui, agora, resumo));
+        }
 
         // A saída do Play, embaixo, em todas as telas menos a tarefa (lá ela
         // fica na aba Navegador e Play: o terminal dos agentes não muda de tamanho).
@@ -3864,7 +3877,8 @@ impl eframe::App for Colmeia {
         let mut acoes_banco = Vec::new();
         let mut acoes_conversas = Vec::new();
         let mut acoes_visao = Vec::new();
-        egui::CentralPanel::default().frame(egui::Frame::new().inner_margin(egui::Margin { left: 20, right: 20 + m, top: 6, bottom: 16 + m })).show(ui, |ui| {
+        let margem = if cheio { egui::Margin::symmetric(8, 6) } else { egui::Margin { left: 20, right: 20 + m, top: 6, bottom: 16 + m } };
+        egui::CentralPanel::default().frame(egui::Frame::new().inner_margin(margem)).show(ui, |ui| {
             if !matches!(self.tela, Tela::Tarefa { .. }) {
                 self.tarefa_na_tela = None;
             }

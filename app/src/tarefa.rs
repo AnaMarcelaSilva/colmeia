@@ -164,6 +164,10 @@ impl Colmeia {
         let agentes = tarefa.agentes.clone();
         let pasta = tarefa.pasta.clone();
         let projeto = tarefa.projeto_id;
+        if self.terminal_cheio.ligado && self.aba == Aba::Terminal {
+            self.painel_terminal_cheio(ui, id, foco, &agentes, &pasta, agora);
+            return;
+        }
         let (voltar, novo_agente, abrir_editor, mover) = self.cabecalho_tarefa(ui, id);
         if let Some(coluna) = mover {
             self.mover(id, coluna, ui.ctx(), agora);
@@ -335,7 +339,7 @@ impl Colmeia {
 
     /// A aba Terminal: as fichas dos agentes, o terminal em foco com a caixa
     /// de mensagem no pé e, no mosaico, os outros ao lado.
-    fn aba_terminal(&mut self, ui: &mut egui::Ui, id: i64, foco: i64, agentes: &[AgenteTela], pasta: &str, agora: f64) {
+    pub(super) fn aba_terminal(&mut self, ui: &mut egui::Ui, id: i64, foco: i64, agentes: &[AgenteTela], pasta: &str, agora: f64) {
         let area = ui.available_rect_before_wrap();
         if agentes.is_empty() {
             // Onde o terminal do primeiro agente vai aparecer, para ele já nascer do tamanho certo.
@@ -350,8 +354,10 @@ impl Colmeia {
         let em_foco = agentes.iter().find(|a| a.id == foco).cloned().expect("o foco é um dos agentes");
         let outros: Vec<AgenteTela> = if self.mosaico { agentes.iter().filter(|a| a.id != foco).cloned().collect() } else { Vec::new() };
         let largura_lateral = if outros.is_empty() { 0.0 } else { (area.width() * 0.3).max(280.0) };
+        // Em tela cheia, um agente só dispensa a ficha: o estado está na faixa de cima.
+        let com_fichas = !self.terminal_cheio.ligado || agentes.len() > 1;
         let coluna = Rect::from_min_max(
-            pos2(area.left(), area.top() + ALTURA_FICHAS),
+            pos2(area.left(), area.top() + if com_fichas { ALTURA_FICHAS } else { 0.0 }),
             pos2(area.right() - largura_lateral - if outros.is_empty() { 0.0 } else { 10.0 }, area.bottom()),
         );
         let faixa = Rect::from_min_max(area.min, pos2(area.right(), coluna.top()));
@@ -361,7 +367,7 @@ impl Colmeia {
             let contexto = self.modelo.uso.contextos.get(&foco).map_or(0, |c| c.usado);
             self.planos.acompanhar(ui.ctx(), &em_foco, contexto);
         }
-        let mut pedidos = self.fichas(ui, faixa, coluna, borda.color, agentes, foco);
+        let mut pedidos = if com_fichas { self.fichas(ui, faixa, coluna, borda.color, agentes, foco) } else { Vec::new() };
 
         // O cartão do terminal: o terminal em cima e a caixa de mensagem no pé.
         let altura_msg = self.compositor.altura();
@@ -409,7 +415,7 @@ impl Colmeia {
 
     /// Troca entre o terminal, o plano e os dois; com o terminal na tela,
     /// ele volta a receber o teclado.
-    fn mudar_modo_do_plano(&mut self, modo: Modo) {
+    pub(super) fn mudar_modo_do_plano(&mut self, modo: Modo) {
         self.planos.modo = modo;
         if modo != Modo::Plano
             && let Tela::Tarefa { foco, .. } = self.tela
@@ -458,9 +464,22 @@ impl Colmeia {
         let mut pedidos = Vec::new();
         // O botão do mosaico, à direita da fileira (só com mais de um agente).
         let mut fim = faixa.right();
+        if !self.terminal_cheio.ligado {
+            let largura = ui.painter().layout_no_wrap("Tela cheia".into(), FontId::proportional(13.0), p.texto).size().x + 24.0;
+            let r = Rect::from_min_size(pos2(fim - largura, faixa.top() + 6.0), vec2(largura, 32.0));
+            let mut filho = ui.new_child(egui::UiBuilder::new().max_rect(r));
+            let dica = "Só o terminal, na tela inteira (F11). Alt+← e Alt+→ passam entre as tarefas";
+            let botao = tema::botao_secundario(&mut filho, "Tela cheia");
+            botao.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Tela cheia"));
+            if botao.on_hover_text(dica).clicked() {
+                self.entrar_no_terminal_cheio(ui.ctx());
+                self.foco_pendente = Some(foco);
+            }
+            fim = r.left() - 8.0;
+        }
         if agentes.len() > 1 {
             let largura = ui.painter().layout_no_wrap("Mosaico".into(), tema::forte(13.0), p.texto).size().x + 28.0;
-            let r = Rect::from_min_size(pos2(faixa.right() - largura, faixa.top() + 6.0), vec2(largura, 32.0));
+            let r = Rect::from_min_size(pos2(fim - largura, faixa.top() + 6.0), vec2(largura, 32.0));
             let mut filho = ui.new_child(egui::UiBuilder::new().max_rect(r));
             if tema::chip_alternar(&mut filho, "Mosaico", self.mosaico).on_hover_text("Ver os outros terminais ao lado do que está em foco").clicked() {
                 self.mosaico = !self.mosaico;
