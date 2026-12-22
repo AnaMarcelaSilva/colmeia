@@ -7,6 +7,7 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e as
 ### Corrigido
 
 - **Abrir a Colmeia no meio da atualização:** a Colmeia aberta de novo antes de a troca terminar fazia a atualização voltar para a versão anterior, deixar de oferecer a nova e trocar o arquivo de dados em uso, e o que fosse feito depois se perdia ao fechar. Agora, durante a troca, só ela abre o núcleo. Se outra Colmeia abrir mesmo assim, os dados não são tocados e a versão nova continua sendo oferecida.
+- **Tarefa presa em Trabalhando:** um agente que ficava quieto antes de a tarefa sair do Backlog não a levava para Aguardando você. Agora leva.
 
 ### Adicionado
 

@@ -508,6 +508,28 @@ func TestTarefaNaoAndaComErroNemComMudancaSua(t *testing.T) {
 	}
 }
 
+// Um agente que fica quieto antes de a tarefa sair do Backlog ainda a leva para
+// Aguardando: ele não muda mais de estado, e ninguém voltaria a olhar.
+func TestTarefaAguardaQuandoOAgenteSeCalaLogoAoAbrir(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\nread linha\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	tempos := temposDeTeste
+	temposDeTeste.Silencio = time.Microsecond
+	srv := servidorComDados(t)
+	temposDeTeste = tempos
+	pedir(t, "POST", srv.URL+"/v1/perfis", map[string]string{"nome": "Profissional"})
+	pedir(t, "POST", srv.URL+"/v1/perfis/1/workspaces", map[string]string{"nome": "W"})
+	pedir(t, "POST", srv.URL+"/v1/workspaces/1/projetos", map[string]string{"nome": "loja-web", "caminho": t.TempDir()})
+	pedir(t, "POST", srv.URL+"/v1/projetos/1/tarefas", map[string]string{"titulo": "Quieta"})
+	eventos := ouvir(t, srv.URL, "1")
+	pedir(t, "POST", srv.URL+"/v1/tarefas/1/agentes", map[string]string{"ferramenta": "claude", "papel": "dev"})
+	eventos.esperar("tarefa aguardando", coluna("tarefa.atualizada", "aguardando", "automatico"))
+}
+
 func TestAbasDaTarefaLinhaDescricaoEArquivos(t *testing.T) {
 	srv := servidorComDados(t)
 	pasta := t.TempDir()
