@@ -4,17 +4,19 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e as
 
 ## [Não lançado]
 
+## [0.6.0] · 22/12/2026
+
 ### Adicionado
 
 - **Clicar no texto para editar:** no terminal do Claude Code, clicar em qualquer ponto do texto que você está digitando leva o cursor até ali, em qualquer linha dele, sem andar com as setas. Vale no modo comum e no de tela cheia do Claude Code. Arrastar, dois e três cliques continuam selecionando. Na caixa de mensagem da Colmeia, o clique no texto também não movia o cursor, e agora move.
 - **O plano do agente fácil de ler:** quando o Claude Code escreve um plano, a aba Terminal ganha o seletor Terminal, Plano e Dividida (ou Ctrl+Shift+R). O plano aparece como um documento, com títulos, listas, tabelas e código formatados, o índice ao lado, o Aa da leitura (tema, letra e largura) e Copiar, e acompanha as mudanças que o agente faz nele. A caixa de mensagem continua embaixo, para comentar enquanto você lê. No núcleo, `GET /v1/agentes/{id}/plano`.
 - **Terminal em tela cheia:** na aba Terminal da tarefa, o botão "Tela cheia" ou o F11 deixa só o terminal e a caixa de mensagem na tela inteira, sem a barra lateral, o cabeçalho e as abas. Em cima, uma faixa fina mostra a tarefa e o estado do agente, com as setas que passam para a anterior e a próxima tarefa com agente (as mesmas do Alt+← e Alt+→) sem sair da tela cheia. F11, Ctrl+Esc ou "Sair da tela cheia" voltam.
-- **Levar a Colmeia para outro computador:** no menu do perfil, "Levar a Colmeia…" gera um arquivo .colmeia com o que você escolher: os perfis, os workspaces e as tarefas (as concluídas desde uma data; cada tarefa pode ficar de fora), e junto as conexões de banco com as senhas, o conhecimento, as rotinas, os comandos, as conversas do Claude Code e, se quiser, as contas de IA. Com senhas ou contas, o arquivo vai cifrado com uma senha sua. Numa Colmeia nova, "Trazer de outra Colmeia" (na primeira tela e no menu do perfil) mostra o que vem, pede a pasta de cada projeto neste computador e abre a Colmeia de novo com tudo; o código dos projetos não vai no arquivo, porque está no git. Por enquanto o arquivo só entra numa Colmeia sem projetos.
 
 ## [0.5.0] · 14/12/2026
 
 ### Adicionado
 
+- **Levar a Colmeia para outro computador:** no menu do perfil, "Levar a Colmeia…" gera um arquivo .colmeia com o que você escolher: os perfis, os workspaces e as tarefas (as concluídas desde uma data; cada tarefa pode ficar de fora), e junto as conexões de banco com as senhas, o conhecimento, as rotinas, os comandos, as conversas do Claude Code e, se quiser, as contas de IA. Com senhas ou contas, o arquivo vai cifrado com uma senha sua. Numa Colmeia nova, "Trazer de outra Colmeia" (na primeira tela e no menu do perfil) mostra o que vem, pede a pasta de cada projeto neste computador e abre a Colmeia de novo com tudo; o código dos projetos não vai no arquivo, porque está no git. Por enquanto o arquivo só entra numa Colmeia sem projetos.
 - **Páginas publicadas pelos agentes:** o agente pode publicar uma página HTML na tarefa (`publicar_pagina`, com o texto ou um arquivo da pasta), guardada fora do repositório. Na aba Arquivos, o segmento Páginas lista as da tarefa e mostra a escolhida desenhada por um Chrome sem janela, que acessa a rede mas não o disco nem a máquina. Cada página abre no navegador, sai da tarefa ou vai para a daily. O cartão do Archify pede ao agente a página de arquitetura do projeto.
 - **As páginas na daily e na sprint:** levada para a reunião, a página aparece na coluna da direita do slide como uma seção com o título, a setinha e a etiqueta (Archify ou página). Clicar no título abre ou fecha a seção, que rola por dentro, e a escolha fica guardada para as próximas reuniões. Com capturas ou lousa junto, o seletor ganha Páginas (L passa entre elas). Em Arquivos, "Na daily" tira a página de lá.
 - **Diagramas desenhados:** os blocos mermaid e plantuml do markdown e os arquivos .mmd, .puml e .drawio aparecem desenhados na leitura, nos temas claro e escuro, e clicar amplia. O Mermaid e o visualizador do draw.io vêm embutidos e funcionam sem internet; o PlantUML usa o da máquina.
