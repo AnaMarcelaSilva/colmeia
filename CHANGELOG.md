@@ -4,10 +4,7 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e as
 
 ## [Não lançado]
 
-### Corrigido
-
-- **Abrir a Colmeia no meio da atualização:** a Colmeia aberta de novo antes de a troca terminar fazia a atualização voltar para a versão anterior, deixar de oferecer a nova e trocar o arquivo de dados em uso, e o que fosse feito depois se perdia ao fechar. Agora, durante a troca, só ela abre o núcleo. Se outra Colmeia abrir mesmo assim, os dados não são tocados e a versão nova continua sendo oferecida.
-- **Tarefa presa em Trabalhando:** um agente que ficava quieto antes de a tarefa sair do Backlog não a levava para Aguardando você. Agora leva.
+## [0.6.1] · 22/12/2026
 
 ### Adicionado
 
@@ -16,9 +13,14 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e as
 - **Clicar no texto para editar:** no terminal do Claude Code, clicar em qualquer ponto do texto que você está digitando leva o cursor até ali, em qualquer linha dele, sem andar com as setas. Vale no modo comum e no de tela cheia do Claude Code. Arrastar, dois e três cliques continuam selecionando. Na caixa de mensagem da Colmeia, o clique no texto também não movia o cursor, e agora move.
 - **Copiar do terminal com um clique:** nas respostas do Claude Code, cada bloco de código e cada texto citado aparece destacado no terminal, com uma moldura e o ícone de copiar, e a última resposta de cada vez ganha um ícone que a leva inteira. O que se copia é o original da conversa, sem as quebras de linha e o recuo do terminal, e inteiro mesmo quando só uma parte está na tela. O texto e a resposta levam também a formatação (negrito, listas, tabelas) para colar num e-mail ou documento; no Wayland, vai só o texto.
 
-### Alterado
+### Mudado
 
 - **Sem o painel dividido do Claude Code:** nos agentes que a Colmeia abre, o painel de plano que o Claude Code desenha dentro do terminal fica desligado, e o `/plan` volta a ser o modo de planejamento. O plano novo abre na visualização da Colmeia; a configuração do seu `~/.claude` não muda. Vale para agentes iniciados depois de atualizar.
+
+### Corrigido
+
+- **Abrir a Colmeia no meio da atualização:** a Colmeia aberta de novo antes de a troca terminar fazia a atualização voltar para a versão anterior, deixar de oferecer a nova e trocar o arquivo de dados em uso, e o que fosse feito depois se perdia ao fechar. Agora, durante a troca, só ela abre o núcleo. Se outra Colmeia abrir mesmo assim, os dados não são tocados e a versão nova continua sendo oferecida.
+- **Tarefa presa em Trabalhando:** um agente que ficava quieto antes de a tarefa sair do Backlog não a levava para Aguardando você. Agora leva.
 
 ## [0.6.0] · 22/12/2026
 

@@ -33,7 +33,7 @@ import (
 )
 
 // versao é var para a release (e o teste da atualização) trocar com -ldflags -X main.versao=.
-var versao = "0.6.0"
+var versao = "0.6.1"
 
 func main() {
 	// "colmeia-nucleo mcp": o servidor MCP que o Claude Code de cada agente roda.
