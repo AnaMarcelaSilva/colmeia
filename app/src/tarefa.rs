@@ -366,6 +366,10 @@ impl Colmeia {
         if !self.demo {
             let contexto = self.modelo.uso.contextos.get(&foco).map_or(0, |c| c.usado);
             self.planos.acompanhar(ui.ctx(), &em_foco, contexto);
+            self.copias.acompanhar(ui.ctx(), &em_foco, contexto);
+            if let Some(t) = self.terminais.get_mut(&foco) {
+                t.destacar(self.copias.do_agente(foco));
+            }
         }
         let mut pedidos = if com_fichas { self.fichas(ui, faixa, coluna, borda.color, agentes, foco) } else { Vec::new() };
 
