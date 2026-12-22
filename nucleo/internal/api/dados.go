@@ -49,6 +49,8 @@ func (s *Servidor) rotasDados(mux *http.ServeMux) {
 	s.rotasMensagens(mux)
 	s.rotasPedidos(mux)
 	s.rotasNavegador(mux)
+	s.rotasDiagramas(mux)
+	s.rotasPaginas(mux)
 	s.rotasArquivos(mux)
 	s.rotasCodigo(mux)
 	s.rotasGithub(mux)
@@ -144,6 +146,7 @@ func (s *Servidor) atualizarPerfil(w http.ResponseWriter, r *http.Request) {
 		MascoteNome   *string `json:"mascote_nome"`
 		AbelhaFixa    *bool   `json:"abelha_fixa"`
 		Ditado        *bool   `json:"ditado"`
+		Leitura       *string `json:"leitura"`
 		mudancaVoz
 	}
 	if err := ler(r, &pedido); err != nil {
@@ -201,6 +204,12 @@ func (s *Servidor) atualizarPerfil(w http.ResponseWriter, r *http.Request) {
 	}
 	if pedido.Ditado != nil {
 		if err := s.definirDitado(r.Context(), id, *pedido.Ditado); err != nil {
+			responderErro(w, err)
+			return
+		}
+	}
+	if pedido.Leitura != nil {
+		if err := s.Banco.DefinirLeitura(r.Context(), id, *pedido.Leitura); err != nil {
 			responderErro(w, err)
 			return
 		}

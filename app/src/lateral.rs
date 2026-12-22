@@ -179,6 +179,12 @@ pub enum Acao {
     PerguntaIA,
     /// Ver a versão nova e atualizar.
     Atualizacao,
+    /// Ver o que mudou na versão instalada.
+    Novidades,
+    /// Gerar o arquivo para levar a Colmeia a outro computador.
+    Levar,
+    /// Trazer o arquivo de outra Colmeia.
+    Trazer,
     /// Procurar versão nova ao abrir a Colmeia (vale para a instalação).
     ProcurarAtualizacao(bool),
 }
@@ -1408,6 +1414,24 @@ fn menu_do_perfil(ui: &mut Ui, v: &Vista, saida: &mut Saida) {
             }
         }
     });
+    if tema::opcao_menu(ui, "Levar a Colmeia…", false) {
+        saida.acoes.push(Acao::Levar);
+        ui.close();
+    }
+    if tema::opcao_menu(ui, "Trazer de outra Colmeia…", false) {
+        saida.acoes.push(Acao::Trazer);
+        ui.close();
+    }
+    // A versão: com uma nova, leva a atualizar; sem, mostra o que mudou na de agora.
+    if v.atualizacao.tem_novidade() {
+        if tema::opcao_menu_com(ui, &format!("Versão {} disponível", v.atualizacao.versao), Some("Atualizar"), true) {
+            saida.acoes.push(Acao::Atualizacao);
+            ui.close();
+        }
+    } else if tema::opcao_menu_com(ui, "Ver o que mudou", Some(&format!("versão {}", crate::dialogos::VERSAO)), true) {
+        saida.acoes.push(Acao::Novidades);
+        ui.close();
+    }
     let procurar = v.atualizacao.procurar;
     if opcao_ligada(ui, "Procurar versão nova ao abrir", procurar, pode) {
         saida.acoes.push(Acao::ProcurarAtualizacao(!procurar));

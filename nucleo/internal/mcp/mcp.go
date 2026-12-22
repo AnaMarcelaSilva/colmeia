@@ -83,6 +83,8 @@ const (
 		"Para a reunião de sprint, mantenha a nota da sprint completa; uma linha em negrito (**Seção**) com os itens embaixo vira uma seção do quadro. " +
 		"Depois de gravar uma nota, confira o quadro dela com ler_quadro_da_reuniao. " +
 		"Para olhar dados de um banco do usuário, use listar_bancos e consultar_banco: só SELECT, uma instrução por vez, e o usuário aprova cada consulta na tela (pode demorar). " +
+		"Quando explicar algo com uma página HTML (um fluxo, uma arquitetura, uma comparação), publique com publicar_pagina em vez de só deixar o arquivo na pasta: " +
+		"ela aparece em Arquivos > Páginas e o usuário pode levar para a daily. Página autocontida (CSS e scripts dentro, ou de CDN); arquivos locais não carregam. " +
 		"Se o usuário pedir para concluir a tarefa ou mandá-la para revisão, use mover_tarefa; nunca por conta própria. " +
 		"Quando aprender algo que valha para as próximas tarefas do projeto, proponha com anotar_conhecimento. " +
 		"Quando o usuário pedir um jeito de subir ou rodar algo com um clique (a API, o app, os testes), proponha um Play com propor_play: " +
@@ -608,6 +610,33 @@ var Ferramentas = []Ferramenta{
 				return nil, err
 			}
 			return []any{texto(fmt.Sprintf("Imagem anexada à tarefa (anexo %v).", r["id"]))}, nil
+		},
+	},
+	{
+		Nome: "publicar_pagina", Titulo: "Publicar página HTML na tarefa",
+		Descricao: "Publica na tarefa uma página HTML que você gerou para explicar algo (diagrama de arquitetura, fluxo, comparação, relatório visual). " +
+			"A página fica guardada na Colmeia, fora do repositório, e aparece em Arquivos > Páginas; de lá o usuário vê, abre no navegador ou leva para a daily. " +
+			"Mande o HTML inteiro em html, ou o caminho de um .html da pasta da tarefa em caminho. Publicar de novo com o mesmo título troca a versão anterior. " +
+			"A página deve ser autocontida: CSS e JS dentro dela ou de CDN (https); arquivos locais e localhost não carregam.",
+		Entrada: objeto(map[string]any{
+			"titulo":  map[string]any{"type": "string", "description": "Título curto da página, como aparece na lista (ex.: 'Arquitetura do checkout')."},
+			"html":    map[string]any{"type": "string", "description": "O documento HTML completo (até uns 900 KB; maior que isso, grave o arquivo na pasta e mande o caminho)."},
+			"caminho": map[string]any{"type": "string", "description": "Ou: caminho de um arquivo .html (até 5 MB), relativo à pasta da tarefa."},
+		}, "titulo"),
+		chamar: func(ctx context.Context, n Cliente, args json.RawMessage) ([]any, error) {
+			var a struct {
+				Titulo  string `json:"titulo"`
+				HTML    string `json:"html,omitempty"`
+				Caminho string `json:"caminho,omitempty"`
+			}
+			if err := argumentos(args, &a); err != nil {
+				return nil, err
+			}
+			r, err := pedirJSON(ctx, n, "POST", "/v1/agente/paginas", a)
+			if err != nil {
+				return nil, err
+			}
+			return []any{texto(fmt.Sprintf("Página publicada (página %v): aparece em Arquivos > Páginas.", r["id"]))}, nil
 		},
 	},
 	{

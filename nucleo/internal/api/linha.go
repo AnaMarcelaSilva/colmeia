@@ -466,6 +466,9 @@ func (s *Servidor) montarDeckDe(r *http.Request, perfil int64, tipo string) (lin
 		return linha.Deck{}, err
 	}
 	deck.Completar(anexos, notas, anteriores)
+	if err := s.marcarPaginas(r.Context(), &deck); err != nil {
+		return linha.Deck{}, err
+	}
 	lousas, err := s.Banco.LousasDasTarefas(r.Context(), ids)
 	if err != nil {
 		return linha.Deck{}, err

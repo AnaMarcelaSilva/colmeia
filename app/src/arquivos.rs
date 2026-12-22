@@ -21,6 +21,7 @@ use eframe::egui::{self, Align2, CornerRadius, FontId, Id, Key, Modifiers, Rect,
 
 use crate::api;
 use crate::gaveta::{self, PedidoGaveta, cor_da_mudanca};
+use crate::paginas::Paginas;
 use crate::registro::{self, em_segundo_plano, texto_cortado};
 use crate::tema::{self, cores, forte};
 
@@ -65,6 +66,9 @@ pub struct Lugar {
 
 pub struct AbaArquivos {
     origem: api::Origem,
+    /// As páginas HTML que os agentes publicaram (só na aba da tarefa).
+    paginas: Option<Paginas>,
+    ver_paginas: bool,
     arvore: gaveta::Arvore,
     /// A busca é uma só: pelo nome ou, com `modo_codigo`, no código.
     modo_codigo: bool,
@@ -100,8 +104,14 @@ pub struct AbaArquivos {
 
 impl AbaArquivos {
     pub fn nova(ctx: &egui::Context, origem: api::Origem) -> AbaArquivos {
+        let paginas = match origem {
+            api::Origem::Tarefa(id) => Some(Paginas::nova(ctx, id)),
+            api::Origem::Projeto(_) => None,
+        };
         let mut a = AbaArquivos {
             origem,
+            paginas,
+            ver_paginas: false,
             arvore: gaveta::Arvore::nova(ctx, origem),
             modo_codigo: false,
             abriu_leia_me: false,
@@ -136,6 +146,8 @@ impl AbaArquivos {
     pub fn de_teste(origem: api::Origem, raiz: api::ListaArquivos, mudancas: api::Mudancas) -> AbaArquivos {
         AbaArquivos {
             origem,
+            paginas: None,
+            ver_paginas: false,
             arvore: gaveta::Arvore::de_teste(origem, raiz),
             modo_codigo: false,
             abriu_leia_me: true,
@@ -160,6 +172,25 @@ impl AbaArquivos {
             ultimo_aberto: None,
             canal: mpsc::channel(),
         }
+    }
+
+    /// Com as páginas prontas e o segmento Páginas aberto, para as fotos.
+    #[cfg(test)]
+    pub fn com_paginas_de_teste(&mut self, paginas: Paginas) {
+        self.paginas = Some(paginas);
+        self.ver_paginas = true;
+    }
+
+    /// Um agente publicou ou a tela removeu uma página: a lista vem de novo.
+    pub fn paginas_mudaram(&mut self, ctx: &egui::Context) {
+        if let Some(p) = &mut self.paginas {
+            p.pedir_lista(ctx);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn arvore_de_teste(&mut self) -> &mut gaveta::Arvore {
+        &mut self.arvore
     }
 
     /// Ao voltar para a aba: o agente pode ter mudado arquivos desde a última vez.
@@ -430,19 +461,41 @@ impl AbaArquivos {
         // Só com git há o que mudou; sem, a árvore vai direto.
         let n = self.quantas_mudaram().unwrap_or(0);
         let com_git = !matches!(&self.mudancas, Estado::Erro(_)) && (n > 0 || self.so_mudou);
+        if !com_git {
+            self.so_mudou = false;
+        }
+        // Pasta, Mudou (com git) e Páginas (na tarefa): o segmento só com mais de um.
+        let rotulo_mudou = format!("Mudou {n}");
+        let rotulo_paginas = match self.paginas.as_ref().map(Paginas::quantas) {
+            Some(0) | None => "Páginas".to_string(),
+            Some(k) => format!("Páginas {k}"),
+        };
+        let mut opcoes: Vec<&str> = vec!["Pasta"];
         if com_git {
-            let rotulo_mudou = format!("Mudou {n}");
-            if let Some(i) = tema::segmentado_com_largura(ui, &["Pasta", &rotulo_mudou], usize::from(self.so_mudou), Some(ui.available_width())) {
-                self.so_mudou = i == 1;
+            opcoes.push(&rotulo_mudou);
+        }
+        if self.paginas.is_some() {
+            opcoes.push(&rotulo_paginas);
+        }
+        if opcoes.len() > 1 {
+            let atual = if self.ver_paginas { opcoes.len() - 1 } else { usize::from(self.so_mudou) };
+            if let Some(i) = tema::segmentado_com_largura(ui, &opcoes, atual, Some(ui.available_width())) {
+                self.ver_paginas = self.paginas.is_some() && i == opcoes.len() - 1;
+                self.so_mudou = com_git && i == 1;
             }
             ui.add_space(6.0);
-        } else {
-            self.so_mudou = false;
+        }
+        if self.ver_paginas
+            && let Some(p) = &mut self.paginas
+        {
+            return p.lista(ui).or(pedido);
         }
         if self.so_mudou {
             return self.lista_mudancas(ui).or(pedido);
         }
         let pasta = self.lugar_atual(lugares).map(|l| l.pasta.clone()).unwrap_or_default();
+        self.migalha(ui, &pasta);
+        ui.add_space(4.0);
         let mudadas = std::mem::take(&mut self.mudadas);
         let da_arvore = self.arvore.mostrar_arvore(ui, &pasta, &mudadas);
         self.mudadas = mudadas;
@@ -455,6 +508,64 @@ impl AbaArquivos {
         }
         let _ = ctx;
         pedido
+    }
+
+    /// A migalha da árvore: voltar, subir e o caminho da pasta mostrada
+    /// (cada parte leva até ela). Dois cliques numa pasta entram nela.
+    fn migalha(&mut self, ui: &mut egui::Ui, pasta: &str) {
+        let p = cores();
+        let ctx = ui.ctx().clone();
+        let raiz = pasta.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().filter(|n| !n.is_empty()).unwrap_or("raiz").to_string();
+        let vista = self.arvore.vista().to_string();
+        let mut ir: Option<String> = None;
+        ui.horizontal(|ui| {
+            ui.set_height(26.0);
+            ui.spacing_mut().item_spacing.x = 2.0;
+            if tema::botao_icone_com(ui, tema::Icone::Anterior, 24.0, self.arvore.pode_voltar()).on_hover_text("Voltar  Alt+←").clicked() {
+                self.arvore.voltar(&ctx);
+            }
+            if tema::botao_icone_com(ui, tema::Icone::Subir, 24.0, !vista.is_empty()).on_hover_text("Subir uma pasta  Backspace").clicked() {
+                self.arvore.subir(&ctx);
+            }
+            ui.add_space(4.0);
+            let mut partes = vec![(raiz, String::new())];
+            let mut acumulado = String::new();
+            for parte in vista.split('/').filter(|s| !s.is_empty()) {
+                acumulado = if acumulado.is_empty() { parte.to_string() } else { format!("{acumulado}/{parte}") };
+                partes.push((parte.to_string(), acumulado.clone()));
+            }
+            // Caminho comprido: o começo vira "…" e ficam as duas últimas.
+            let total = partes.len();
+            for (i, (nome, caminho)) in partes.into_iter().enumerate() {
+                if total > 3 && i > 0 && i < total - 2 {
+                    if i == 1 {
+                        ui.label(egui::RichText::new("› …").size(12.5).color(p.suave));
+                    }
+                    continue;
+                }
+                if i > 0 {
+                    ui.label(egui::RichText::new("›").size(12.5).color(p.suave));
+                }
+                let atual = i == total - 1;
+                let fonte = FontId::proportional(12.5);
+                let g = ui.painter().layout_no_wrap(nome.clone(), fonte.clone(), p.texto);
+                let largura = (g.size().x + 12.0).min(ui.available_width().max(24.0));
+                let (rect, r) = ui.allocate_exact_size(vec2(largura, 22.0), if atual { Sense::hover() } else { Sense::click() });
+                if atual {
+                    ui.painter().rect_filled(rect, CornerRadius::same(tema::RAIO_ETIQUETA), p.realce);
+                } else {
+                    tema::fundo_ao_passar(ui, &r, rect, tema::RAIO_ETIQUETA, true);
+                }
+                let cor = if atual || r.hovered() { p.texto } else { p.suave };
+                texto_cortado(ui.painter(), pos2(rect.left() + 6.0, rect.center().y), &nome, fonte, cor, rect.width() - 8.0);
+                if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    ir = Some(caminho);
+                }
+            }
+        });
+        if let Some(c) = ir {
+            self.arvore.ir_para(&ctx, &c);
+        }
     }
 
     /// Sem nada aberto, o README da raiz abre sozinho, uma vez: o meio
@@ -882,6 +993,12 @@ impl AbaArquivos {
     fn coluna_meio(&mut self, ui: &mut egui::Ui, editor: Option<&str>) -> Option<PedidoGaveta> {
         let p = cores();
         let ctx = ui.ctx().clone();
+        if self.ver_paginas
+            && let Some(pg) = &mut self.paginas
+        {
+            pg.meio(ui);
+            return None;
+        }
         let Some(caminho) = self.arvore.aberto().map(str::to_string) else {
             self.comeco(ui);
             return None;
@@ -900,7 +1017,6 @@ impl AbaArquivos {
             ui.new_child(egui::UiBuilder::new().id_salt(("aba-arquivo", self.origem)).max_rect(faixa).layout(egui::Layout::left_to_right(egui::Align::Center)));
         barra.spacing_mut().item_spacing.x = 6.0;
         let nome = caminho.rsplit('/').next().unwrap_or(&caminho).to_string();
-        let icone = gaveta::icone_do_arquivo(&nome);
         let g = barra.painter().layout_no_wrap(nome.clone(), FontId::proportional(13.0), p.texto);
         let largura_aba = (g.size().x + 30.0 + 24.0).min(faixa.width() * 0.6);
         let (aba, r) = barra.allocate_exact_size(vec2(largura_aba, 30.0), Sense::hover());
@@ -912,7 +1028,7 @@ impl AbaArquivos {
             StrokeKind::Inside,
         );
         barra.painter().rect_filled(Rect::from_min_size(aba.min + vec2(1.0, 0.0), vec2(aba.width() - 2.0, 2.0)), CornerRadius::ZERO, p.destaque);
-        tema::desenhar_icone(barra.painter(), pos2(aba.left() + 14.0, aba.center().y), icone, p.suave);
+        gaveta::icone_da_entrada(barra.painter(), pos2(aba.left() + 14.0, aba.center().y), &nome, false, false, false);
         texto_cortado(barra.painter(), pos2(aba.left() + 26.0, aba.center().y), &nome, FontId::proportional(13.0), p.texto, aba.width() - 26.0 - 24.0);
         let x = Rect::from_center_size(pos2(aba.right() - 13.0, aba.center().y), vec2(20.0, 20.0));
         let fechar =
@@ -959,6 +1075,9 @@ impl AbaArquivos {
                 if tema::chip_alternar(ui, rotulo, self.ver_diff).on_hover_text("O diff contra a branch base").clicked() {
                     trocar_diff = Some(!self.ver_diff);
                 }
+            }
+            if info.texto && !self.ver_diff {
+                crate::leitura::botao_tema(ui);
             }
             if info.markdown
                 && !self.ver_diff
@@ -1102,7 +1221,8 @@ impl AbaArquivos {
         }
         // As teclas da árvore, no pé, quando sobra lugar.
         if area.bottom() - (topo + altura) > 56.0 {
-            let dicas: [(&[&str], &str); 4] = [(&["↑", "↓"], "andam na árvore"), (&["→"], "abre a pasta"), (&["Enter"], "abre"), (&["Esc"], "fecha")];
+            let dicas: [(&[&str], &str); 4] =
+                [(&["↑", "↓"], "andam na árvore"), (&["→"], "abre a pasta"), (&["Enter"], "abre"), (&["Backspace"], "sobe a pasta")];
             let fonte = FontId::proportional(11.5);
             let mut larguras = Vec::with_capacity(dicas.len());
             let mut total = 0.0;

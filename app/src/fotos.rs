@@ -591,6 +591,211 @@ fn tarefa_arquivos_comeco() {
     foto(&mut h, "tarefa-arquivos-comeco");
 }
 
+/// A árvore no estilo novo: ícones pela cor do tipo, pasta aberta e
+/// fechada, e a migalha. `entrar`: dois cliques numa pasta (ela vira a raiz).
+fn arvore_de_pastas(entrar: bool) -> (arquivos::AbaArquivos, Vec<arquivos::Lugar>) {
+    let entrada = |nome: &str, pasta: bool| api::Entrada { nome: nome.into(), pasta, link: false, ignorada: false, bytes: 900, sensivel: false };
+    let lista = |e: Vec<api::Entrada>| api::ListaArquivos { entradas: e, mais: false };
+    let raiz = lista(vec![
+        entrada("docs", true),
+        entrada("src", true),
+        entrada("tests", true),
+        entrada("public", true),
+        entrada(".gitignore", false),
+        entrada("package.json", false),
+        entrada("tsconfig.json", false),
+        entrada("README.md", false),
+        entrada("vite.config.ts", false),
+    ]);
+    let mudanca = |caminho: &str, estado: &str| api::Mudanca { caminho: caminho.into(), estado: estado.into(), mais: 3, menos: 1, binario: false };
+    let mudancas = api::Mudancas {
+        base: "main".into(),
+        arquivos: vec![mudanca("docs/fluxo-do-cupom.md", "M"), mudanca("docs/fluxo-pagamento.mmd", "A"), mudanca("src/telas/Cupom.tsx", "A")],
+        mais: false,
+    };
+    let mut aba = arquivos::AbaArquivos::de_teste(api::Origem::Tarefa(62), raiz, mudancas);
+    let arvore = aba.arvore_de_teste();
+    arvore.pasta_de_teste(
+        "docs",
+        lista(vec![
+            entrada("arquitetura.md", false),
+            entrada("fluxo-do-cupom.md", false),
+            entrada("fluxo-pagamento.mmd", false),
+            entrada("sequencia-login.puml", false),
+            entrada("telas.drawio", false),
+        ]),
+        !entrar,
+    );
+    arvore.pasta_de_teste("src", lista(vec![entrada("carrinho", true), entrada("telas", true), entrada("main.tsx", false), entrada("api.go", false)]), true);
+    arvore.pasta_de_teste(
+        "src/telas",
+        lista(vec![
+            entrada("componentes", true),
+            entrada("Cupom.tsx", false),
+            entrada("Carrinho.tsx", false),
+            entrada("estilo.css", false),
+            entrada("logo.svg", false),
+        ]),
+        entrar,
+    );
+    arvore.pasta_de_teste("src/telas/componentes", lista(vec![entrada("Botao.tsx", false), entrada("Campo.tsx", false)]), false);
+    let ctx = egui::Context::default();
+    if entrar {
+        arvore.ir_para(&ctx, "src/telas");
+        arvore.escolher_de_teste("src/telas/Cupom.tsx");
+    } else {
+        arvore.escolher_de_teste("docs/fluxo-do-cupom.md");
+    }
+    let lugares = vec![
+        arquivos::Lugar { origem: api::Origem::Tarefa(62), nome: "Esta tarefa (a cópia dela)".into(), pasta: "/home/voce/projetos/loja-web".into() },
+        arquivos::Lugar { origem: api::Origem::Projeto(1), nome: "loja-web inteiro".into(), pasta: "/home/voce/projetos/loja-web".into() },
+    ];
+    (aba, lugares)
+}
+
+#[test]
+fn tarefa_arquivos_arvore() {
+    let (mut aba, lugares) = arvore_de_pastas(false);
+    let mut h = harness(1600.0, 900.0, move |ui| {
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
+        aba.mostrar(ui, ui.max_rect().shrink(20.0), &lugares, None);
+    });
+    foto(&mut h, "tarefa-arquivos-arvore");
+}
+
+const DOC_DE_EXEMPLO: &str = "# Fluxo do cupom de desconto
+
+O cupom entra no carrinho, a loja confere se ele vale e o total já sai com o desconto. Quem decide é o `servico-de-cupom`; a tela só mostra o que ele responde.
+
+> O desconto nunca passa do valor dos produtos: o frete fica de fora.
+
+## Como o pedido anda
+
+```mermaid
+flowchart LR
+  A[Cliente digita] --> B[Carrinho pede]
+  B --> C{Vale?}
+  C -- sim --> D[Total com desconto]
+  C -- não --> E[Mostra o motivo]
+  subgraph Loja
+    B
+    C
+  end
+```
+
+## Regras
+
+- Um cupom por pedido; trocar tira o anterior sem aviso.
+- Cupons vencidos aparecem com o motivo, não somem.
+- [x] Percentual e valor fixo
+- [ ] Cupom só para a primeira compra
+
+| Cupom | Desconto | Vence |
+|---|:---:|---:|
+| BEMVINDO | 10% | 31/12 |
+| FRETE | R$ 15 | 15/01 |
+
+---
+
+## Dúvidas
+
+1. O cupom vale para a loja física?
+2. Quem cadastra os cupons novos?
+";
+
+#[test]
+fn tarefa_arquivos_leitura() {
+    let (mut aba, lugares) = arvore_de_pastas(false);
+    aba.arvore_de_teste().previa_de_teste("docs/fluxo-do-cupom.md", DOC_DE_EXEMPLO);
+    let mut diagrama = true;
+    let mut h = harness(1600.0, 900.0, move |ui| {
+        // O diagrama já desenhado pelo núcleo (o PNG de verdade, guardado nos testes).
+        if std::mem::take(&mut diagrama) {
+            let texto = DOC_DE_EXEMPLO.split("```mermaid\n").nth(1).and_then(|r| r.split("\n```").next()).unwrap();
+            aba.arvore_de_teste().diagrama_de_teste(ui.ctx(), "mermaid", texto, include_bytes!("../tests/dados/diagrama-fluxo.png"));
+        }
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
+        aba.mostrar(ui, ui.max_rect().shrink(20.0), &lugares, Some("IntelliJ"));
+    });
+    foto(&mut h, "tarefa-arquivos-leitura");
+}
+
+/// Na daily, as páginas levadas viram seções com título e setinha: a
+/// arquitetura aberta, as outras fechadas.
+#[test]
+fn daily_slide_com_paginas() {
+    let mut deck = deck_daily();
+    let pagina = |id: i64, pagina: i64, titulo: &str, fechada: bool| -> api::AnexoSlide {
+        serde_json::from_value(serde_json::json!({"id": id, "tipo": "imagem", "bytes": 1, "largura": 2000, "altura": 1100, "pagina": pagina, "titulo": titulo, "fechada": fechada})).unwrap()
+    };
+    deck.slides[0].anexos =
+        vec![pagina(901, 3, "Arquitetura da loja-web", false), pagina(902, 2, "Tabelas do carrinho", true), pagina(903, 1, "Fluxo do cupom de desconto", true)];
+    let tarefa = deck.slides[0].tarefa_id;
+    let mut apresentacao: Option<crate::apresentacao::Apresentacao> = None;
+    let mut favo = tema::Favo::default();
+    let modelo = crate::dados::Modelo::default();
+    let mut h = harness(1600.0, 900.0, move |ui| {
+        let a = apresentacao.get_or_insert_with(|| {
+            let mut a = crate::apresentacao::Apresentacao::nova(
+                ui.ctx(),
+                1,
+                api::Recorte::Perfil,
+                None,
+                Some(deck.clone()),
+                crate::apresentacao::Inicio::Tarefa(tarefa),
+                true,
+                // Já "em Leitura": a apresentação não troca o tema global (que
+                // as outras fotos, em paralelo, usam); a foto sai no escuro.
+                tema::Escolha::Leitura,
+                false,
+            );
+            let img = registro::decodificar(include_bytes!("../tests/dados/pagina-arquitetura.png"), None).unwrap();
+            a.pagina_de_teste(ui.ctx(), 901, img);
+            a
+        });
+        a.mostrar(ui, &mut favo, &modelo, 0.0);
+    });
+    foto(&mut h, "daily-slide-com-paginas");
+}
+
+/// As páginas que os agentes publicam: a lista, o Archify no pé e a
+/// página desenhada no meio (o PNG de verdade, do Chrome).
+#[test]
+fn tarefa_arquivos_paginas() {
+    let (mut aba, lugares) = arvore_de_pastas(false);
+    let mut primeira = true;
+    let mut h = harness(1600.0, 900.0, move |ui| {
+        if std::mem::take(&mut primeira) {
+            let lista = vec![
+                api::Pagina { id: 3, titulo: "Arquitetura da loja-web".into(), bytes: 18_400, criado_em: "2026-12-09T13:10:00Z".into(), anexo_id: 0 },
+                api::Pagina { id: 2, titulo: "Fluxo do cupom, passo a passo".into(), bytes: 9_800, criado_em: "2026-12-08T17:42:00Z".into(), anexo_id: 41 },
+                api::Pagina {
+                    id: 1,
+                    titulo: "Comparação: Redis ou cache em memória".into(),
+                    bytes: 12_100,
+                    criado_em: "2026-12-05T11:03:00Z".into(),
+                    anexo_id: 0,
+                },
+            ];
+            let paginas = crate::paginas::Paginas::de_teste(ui.ctx(), 7, lista, include_bytes!("../tests/dados/pagina-arquitetura.png"));
+            aba.com_paginas_de_teste(paginas);
+        }
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
+        aba.mostrar(ui, ui.max_rect().shrink(20.0), &lugares, Some("IntelliJ"));
+    });
+    foto(&mut h, "tarefa-arquivos-paginas");
+}
+
+#[test]
+fn tarefa_arquivos_dentro_da_pasta() {
+    let (mut aba, lugares) = arvore_de_pastas(true);
+    let mut h = harness(1600.0, 900.0, move |ui| {
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
+        aba.mostrar(ui, ui.max_rect().shrink(20.0), &lugares, None);
+    });
+    foto(&mut h, "tarefa-arquivos-dentro-da-pasta");
+}
+
 /// A Visão geral do workspace: os números, o que espera você, o que roda, o quadro resumido.
 #[test]
 fn visao_geral() {
@@ -632,6 +837,92 @@ fn apagar_workspace_com_o_nome() {
     });
     h.run();
     foto(&mut h, "apagar-workspace-confere");
+}
+
+/// Levar a Colmeia: a árvore com uma lista aberta, o que vai junto e a senha.
+#[test]
+fn levar_a_colmeia() {
+    let t = |id, titulo: &str, coluna: &str| crate::api::TarefaParaLevar {
+        id,
+        titulo: titulo.into(),
+        projeto: "loja-web".into(),
+        coluna: coluna.into(),
+        atualizada_em: "2026-12-10T10:00:00Z".into(),
+    };
+    let conteudo = crate::api::ConteudoParaLevar {
+        perfis: vec![crate::api::PerfilParaLevar {
+            id: 1,
+            nome: "Estudo".into(),
+            workspaces: vec![
+                crate::api::WorkspaceParaLevar {
+                    id: 1,
+                    nome: "Loja".into(),
+                    projetos: 2,
+                    tarefas: vec![t(1, "Cupom duplicado", "revisao"), t(2, "Frete grátis", "backlog"), t(3, "Checkout novo", "concluido")],
+                },
+                crate::api::WorkspaceParaLevar { id: 2, nome: "Estudos".into(), projetos: 1, tarefas: vec![t(4, "Trilha de Go", "trabalhando")] },
+            ],
+            bancos: 3,
+            conhecimento: 5,
+            rotinas: 1,
+            comandos: 4,
+            contas_ia: 1,
+        }],
+        pasta: "/home/voce".into(),
+        chaveiro: true,
+    };
+    let mut dialogo = crate::dialogos::Dialogo::Levar(Box::new(crate::levar::Levar::de_teste(conteudo)));
+    let mut h = harness(900.0, 1000.0, move |ui| {
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
+        let _ = dialogo.mostrar(ui.ctx(), 1);
+    });
+    h.run();
+    foto(&mut h, "levar-a-colmeia");
+}
+
+/// Trazer de outra Colmeia: o que vem e a pasta de cada projeto.
+#[test]
+fn trazer_de_outra_colmeia() {
+    let leitura = crate::api::LeituraPacote {
+        pede_senha: false,
+        nova: true,
+        manifesto: Some(crate::api::Manifesto {
+            versao: "0.5.0".into(),
+            criado_em: "2026-12-15T16:00:00-03:00".into(),
+            perfis: vec!["Estudo".into()],
+            projetos: vec![
+                crate::api::ProjetoNoPacote { id: 1, nome: "loja-web".into(), caminho: "/home/voce/projetos/loja-web".into(), workspace: "Loja".into() },
+                crate::api::ProjetoNoPacote { id: 2, nome: "cupom".into(), caminho: "/home/voce/projetos/cupom".into(), workspace: "Loja".into() },
+            ],
+            tarefas: 32,
+            anexos: 124,
+            paginas: 24,
+            conversas: 12,
+            senhas: 3,
+            contas: 0,
+            bytes: 0,
+        }),
+    };
+    let mut dialogo = crate::dialogos::Dialogo::Trazer(Box::new(crate::levar::Trazer::de_teste(leitura)));
+    let mut h = harness(900.0, 760.0, move |ui| {
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
+        let _ = dialogo.mostrar(ui.ctx(), 1);
+    });
+    h.run();
+    foto(&mut h, "trazer-de-outra-colmeia");
+}
+
+/// "Ver o que mudou" no menu do perfil: as notas da versão instalada.
+#[test]
+fn novidades_da_versao() {
+    let notas = "### Adicionado\n\n- **Páginas publicadas pelos agentes:** o agente publica uma página na tarefa e ela aparece em Arquivos.\n- **Alt+setas entre os terminais:** Alt+↓ passa para o próximo terminal da tarefa.\n\n### Corrigido\n\n- **Cupom duplicado na loja-web:** o desconto não soma mais duas vezes.";
+    let mut dialogo = crate::dialogos::Dialogo::Novidades(crate::dialogos::Novidades::de_teste("0.5.0", notas));
+    let mut h = harness(760.0, 560.0, move |ui| {
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tema::cores().fundo);
+        let _ = dialogo.mostrar(ui.ctx(), 1);
+    });
+    h.run();
+    foto(&mut h, "novidades-da-versao");
 }
 
 /// O resumo da abelha: a tarefa em destaque, sem o nome do agente.

@@ -12,14 +12,12 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Id, Key, Modifiers, Rect, Sense, Stroke, StrokeKind, TextureHandle, pos2, vec2};
 
 use crate::api;
-use crate::lousa::{desenho, markdown};
+use crate::leitura;
 use crate::registro;
 use crate::tema::{self, cores, forte};
 
 const ALTURA_LINHA: f32 = 24.0;
 const ALTURA_LINHA_TEXTO: f32 = 18.0;
-/// Margem do markdown lido dentro da caixa.
-const RECUO_LEITURA: f32 = 28.0;
 
 enum EstadoPasta {
     Carregando,
@@ -41,11 +39,28 @@ struct PreviaAberta {
     rolar: bool,
     /// Markdown formatado em vez do código.
     ler: bool,
-    /// A leitura montada, com a largura e o fundo do tema em que foi feita.
-    lido: Option<(u32, Color32, Arc<desenho::Composicao>)>,
+    /// A leitura montada, com a chave (largura, cores, letra) em que foi feita.
+    lido: Option<leitura::Guardada>,
+}
+
+/// Um diagrama da leitura: desenhando no núcleo, pronto (a textura e o
+/// tamanho em pixels da página) ou com o erro de quem desenhou.
+enum EstadoDiagrama {
+    Carregando,
+    Pronto { textura: TextureHandle, tamanho: egui::Vec2 },
+    Erro(String),
+}
+
+/// A chave de um diagrama: a língua, o texto e o tema em que foi desenhado.
+fn chave_diagrama(lingua: &str, texto: &str, tema: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (lingua, texto, tema).hash(&mut h);
+    h.finish()
 }
 
 enum Resposta {
+    Diagrama(u64, Result<egui::ColorImage, String>),
     Lista(String, Result<api::ListaArquivos, String>),
     Previa(String, Result<api::Previa, String>),
     Imagem(String, Result<egui::ColorImage, String>),
@@ -73,6 +88,8 @@ pub struct InfoPrevia {
     pub linha: Option<usize>,
     pub markdown: bool,
     pub ler: bool,
+    /// É texto (o código e a leitura seguem o tema da leitura).
+    pub texto: bool,
     pub meta: String,
 }
 
@@ -93,11 +110,22 @@ pub struct Arvore {
     pastas: HashMap<String, EstadoPasta>,
     abertas: HashSet<String>,
     cursor: Option<String>,
+    /// A pasta que a árvore mostra como raiz ("" é a raiz do lugar): dois
+    /// cliques numa pasta entram nela, e a migalha volta.
+    vista: String,
+    /// As vistas anteriores, para o "voltar".
+    historico: Vec<String>,
     previa: Option<PreviaAberta>,
     /// O markdown abre formatado (a última escolha entre Ler e Código).
     ler_markdown: bool,
     /// Pedir o teclado para a gaveta (uma vez só).
     pub focar: bool,
+    /// Os diagramas desenhados (ou desenhando), de todos os arquivos lidos.
+    diagramas: HashMap<u64, EstadoDiagrama>,
+    /// Quantos já chegaram: a leitura se refaz com a altura deles.
+    diagramas_chegados: u64,
+    /// O diagrama ampliado (clique nele), por cima da leitura.
+    ampliado: Option<u64>,
     canal: (Sender<Resposta>, Receiver<Resposta>),
 }
 
@@ -129,6 +157,11 @@ impl Arvore {
             pastas: HashMap::new(),
             abertas: HashSet::new(),
             cursor: None,
+            vista: String::new(),
+            historico: Vec::new(),
+            diagramas: HashMap::new(),
+            diagramas_chegados: 0,
+            ampliado: None,
             previa: None,
             ler_markdown: true,
             focar: true,
@@ -146,6 +179,11 @@ impl Arvore {
             pastas: HashMap::new(),
             abertas: HashSet::new(),
             cursor: None,
+            vista: String::new(),
+            historico: Vec::new(),
+            diagramas: HashMap::new(),
+            diagramas_chegados: 0,
+            ampliado: None,
             previa: None,
             ler_markdown: true,
             focar: false,
@@ -153,6 +191,54 @@ impl Arvore {
         };
         a.pastas.insert(String::new(), EstadoPasta::Pronta(raiz));
         a
+    }
+
+    /// Uma pasta já lida (e aberta, se `aberta`), para as fotos.
+    #[cfg(test)]
+    pub fn pasta_de_teste(&mut self, caminho: &str, lista: api::ListaArquivos, aberta: bool) {
+        self.pastas.insert(caminho.to_string(), EstadoPasta::Pronta(lista));
+        if aberta {
+            self.abertas.insert(caminho.to_string());
+        }
+    }
+
+    /// Um arquivo de texto já aberto, para as fotos.
+    #[cfg(test)]
+    pub fn previa_de_teste(&mut self, caminho: &str, texto: &str) {
+        let previa = api::Previa {
+            tipo: "texto".into(),
+            caminho_absoluto: format!("/home/voce/projetos/loja-web/{caminho}"),
+            bytes: texto.len() as u64,
+            texto: texto.into(),
+            linhas: texto.lines().count(),
+            ..Default::default()
+        };
+        let linhas = texto.lines().map(str::to_string).collect();
+        self.cursor = Some(caminho.to_string());
+        self.previa = Some(PreviaAberta {
+            caminho: caminho.into(),
+            estado: EstadoPrevia::Pronta { previa, linhas, imagem: None },
+            linha: None,
+            rolar: false,
+            ler: true,
+            lido: None,
+        });
+    }
+
+    /// Um diagrama já desenhado (o PNG do núcleo), para as fotos.
+    #[cfg(test)]
+    pub fn diagrama_de_teste(&mut self, ctx: &egui::Context, lingua: &str, texto: &str, png: &[u8]) {
+        let img = registro::decodificar(png, None).unwrap();
+        let tamanho = vec2(img.size[0] as f32, img.size[1] as f32) / 2.0;
+        let textura = ctx.load_texture("diagrama-de-teste", img, egui::TextureOptions::LINEAR);
+        self.diagramas.insert(chave_diagrama(lingua, texto, leitura::tema_dos_diagramas()), EstadoDiagrama::Pronto { textura, tamanho });
+        self.diagramas_chegados += 1;
+    }
+
+    /// Escolhe a linha, como um clique, para as fotos.
+    #[cfg(test)]
+    pub fn escolher_de_teste(&mut self, caminho: &str) {
+        self.cursor = Some(caminho.to_string());
     }
 
     fn pedir_pasta(&mut self, ctx: &egui::Context, caminho: String) {
@@ -168,6 +254,9 @@ impl Arvore {
     pub fn atualizar(&mut self, ctx: &egui::Context) {
         self.pastas.clear();
         self.pedir_pasta(ctx, String::new());
+        if !self.vista.is_empty() {
+            self.pedir_pasta(ctx, self.vista.clone());
+        }
         let abertas: Vec<String> = self.abertas.iter().cloned().collect();
         for p in abertas {
             self.pedir_pasta(ctx, p);
@@ -181,6 +270,48 @@ impl Arvore {
                 self.pedir_pasta(ctx, caminho.to_string());
             }
         }
+    }
+
+    /// A pasta mostrada como raiz da árvore ("" é a raiz do lugar).
+    pub fn vista(&self) -> &str {
+        &self.vista
+    }
+
+    pub fn pode_voltar(&self) -> bool {
+        !self.historico.is_empty()
+    }
+
+    /// Mostra `caminho` como raiz da árvore (guarda a anterior para voltar).
+    pub fn ir_para(&mut self, ctx: &egui::Context, caminho: &str) {
+        if caminho == self.vista {
+            return;
+        }
+        self.historico.push(std::mem::replace(&mut self.vista, caminho.to_string()));
+        if !self.pastas.contains_key(caminho) {
+            self.pedir_pasta(ctx, caminho.to_string());
+        }
+        self.cursor = None;
+    }
+
+    /// Sobe um nível; a pasta de onde se saiu fica escolhida.
+    pub fn subir(&mut self, ctx: &egui::Context) {
+        if self.vista.is_empty() {
+            return;
+        }
+        let saiu = self.vista.clone();
+        let acima = pai(&saiu).unwrap_or("").to_string();
+        self.ir_para(ctx, &acima);
+        self.cursor = Some(saiu);
+    }
+
+    /// Volta para a vista anterior; a de onde se saiu fica escolhida.
+    pub fn voltar(&mut self, ctx: &egui::Context) {
+        let Some(anterior) = self.historico.pop() else { return };
+        let saiu = std::mem::replace(&mut self.vista, anterior);
+        if !self.pastas.contains_key(&self.vista) {
+            self.pedir_pasta(ctx, self.vista.clone());
+        }
+        self.cursor = Some(saiu);
     }
 
     pub fn abrir_previa(&mut self, ctx: &egui::Context, caminho: &str, mostrar: bool) {
@@ -203,6 +334,17 @@ impl Arvore {
     fn receber(&mut self, ctx: &egui::Context) {
         while let Ok(r) = self.canal.1.try_recv() {
             match r {
+                Resposta::Diagrama(chave, r) => {
+                    let estado = match r {
+                        Ok(img) => {
+                            let tamanho = vec2(img.size[0] as f32, img.size[1] as f32) / 2.0;
+                            EstadoDiagrama::Pronto { textura: ctx.load_texture(format!("diagrama-{chave}"), img, egui::TextureOptions::LINEAR), tamanho }
+                        }
+                        Err(e) => EstadoDiagrama::Erro(e),
+                    };
+                    self.diagramas.insert(chave, estado);
+                    self.diagramas_chegados += 1;
+                }
                 Resposta::Lista(caminho, r) => {
                     let estado = match r {
                         Ok(l) => EstadoPasta::Pronta(l),
@@ -241,7 +383,7 @@ impl Arvore {
     /// (ou "carregando", "vazia", o erro e o aviso de lista cortada).
     pub fn linhas(&self) -> Vec<Linha> {
         let mut saida = Vec::new();
-        self.achatar("", 0, &mut saida);
+        self.achatar(&self.vista, 0, &mut saida);
         saida
     }
 
@@ -255,7 +397,7 @@ impl Arvore {
                 }
                 for e in &lista.entradas {
                     // A pasta .git na raiz não é para ler: só ocupa a primeira linha.
-                    if nivel == 0 && e.pasta && e.nome == ".git" {
+                    if pasta.is_empty() && e.pasta && e.nome == ".git" {
                         continue;
                     }
                     let caminho = juntar(pasta, &e.nome);
@@ -291,6 +433,14 @@ impl Arvore {
         let tecla = |k| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, k));
         if tecla(Key::Escape) {
             self.previa = None;
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::ALT, Key::ArrowLeft)) {
+            self.voltar(ctx);
+            return;
+        }
+        if tecla(Key::Backspace) {
+            self.subir(ctx);
             return;
         }
         let entradas: Vec<(&String, &api::Entrada, bool)> = linhas
@@ -373,7 +523,7 @@ impl Arvore {
             }
             _ => (String::new(), false, String::new(), false),
         };
-        Some(InfoPrevia { absoluto, cortado, linha: a.linha, markdown: texto && markdown_pelo_nome(&a.caminho), ler: a.ler, meta })
+        Some(InfoPrevia { absoluto, cortado, linha: a.linha, markdown: texto && markdown_pelo_nome(&a.caminho), ler: a.ler, texto, meta })
     }
 
     /// Markdown: ler formatado (`true`) ou ver o código.
@@ -479,25 +629,20 @@ impl Arvore {
                 let realcada = escolhida || (resposta.hovered() && !entrada.ignorada);
                 // As guias de recuo, como num editor: um fio por nível aberto.
                 for k in 0..*nivel {
-                    let gx = recuo(k) + 6.0;
-                    pintor.vline(gx, rect.y_range(), Stroke::new(1.0, p.borda.gamma_multiply(0.7)));
+                    let gx = recuo(k) + 8.0;
+                    pintor.vline(gx, rect.y_range(), Stroke::new(1.0, p.borda.gamma_multiply(0.55)));
                 }
-                if pasta_que_abre {
-                    let c = pos2(x + 6.0, rect.center().y);
-                    let cor = if resposta.hovered() { p.texto } else { p.suave };
-                    let pontos = if *aberta {
-                        vec![c + vec2(-4.0, -2.0), c + vec2(4.0, -2.0), c + vec2(0.0, 3.0)]
-                    } else {
-                        vec![c + vec2(-2.0, -4.0), c + vec2(3.0, 0.0), c + vec2(-2.0, 4.0)]
-                    };
-                    pintor.add(egui::Shape::convex_polygon(pontos, cor, Stroke::NONE));
-                }
-                // O ícone do que é: pasta, imagem, texto ou código.
-                let icone = if entrada.pasta { tema::Icone::Pasta } else { icone_do_arquivo(&entrada.nome) };
-                let cor_icone = if entrada.ignorada { p.suave.gamma_multiply(0.6) } else { p.suave };
-                tema::desenhar_icone(&pintor, pos2(x + 22.0, rect.center().y), icone, cor_icone);
+                // O ícone do que é, como no Zed: a pasta aberta ou fechada
+                // (sem a setinha) e o arquivo com a cor apagada do tipo.
+                icone_da_entrada(&pintor, pos2(x + 8.0, rect.center().y), &entrada.nome, entrada.pasta, *aberta, entrada.ignorada);
                 let fonte = FontId::proportional(13.0);
-                let cor_nome = if entrada.ignorada { p.suave } else { p.texto };
+                let cor_nome = if entrada.ignorada {
+                    p.suave
+                } else if escolhida {
+                    p.texto
+                } else {
+                    tema::misturar(p.texto, p.suave, 0.22)
+                };
                 // O que mudou na branch: a letra no lugar do tamanho (A novo, M
                 // mudou); a pasta com algo mudado dentro ganha um ponto.
                 let mudanca = mudadas.get(caminho.as_str());
@@ -515,7 +660,7 @@ impl Arvore {
                 if mudou_dentro {
                     pintor.circle_filled(pos2(rect.right() - 12.0, rect.center().y), 3.0, p.alerta);
                 }
-                let x_nome = x + 34.0;
+                let x_nome = x + 22.0;
                 let largura_nome = rect.right() - x_nome - g_tam.size().x - 12.0 - if entrada.link { 16.0 } else { 0.0 };
                 let g = tema::cortar(&pintor, &entrada.nome, egui::TextFormat::simple(fonte, cor_nome), largura_nome.max(20.0), 1, true);
                 let fim_nome = x_nome + g.size().x;
@@ -530,11 +675,16 @@ impl Arvore {
                 } else if entrada.link {
                     resposta.on_hover_text("Link: não é seguido")
                 } else if entrada.pasta {
-                    resposta.on_hover_cursor(egui::CursorIcon::PointingHand)
+                    resposta.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Dois cliques entram na pasta")
                 } else {
                     resposta.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("{caminho} · {}", registro::tamanho(entrada.bytes)))
                 };
-                if resposta.clicked() {
+                if resposta.double_clicked() && pasta_que_abre {
+                    // Dois cliques: a pasta vira a raiz da árvore (o
+                    // primeiro clique abriu, o segundo fechou; tanto faz).
+                    self.ir_para(ctx, caminho);
+                    ctx.memory_mut(|m| m.request_focus(id_foco));
+                } else if resposta.clicked() {
                     self.cursor = Some(caminho.clone());
                     ctx.memory_mut(|m| m.request_focus(id_foco));
                     if pasta_que_abre {
@@ -550,22 +700,48 @@ impl Arvore {
 
     /// O markdown aberto, formatado na `largura`; refeito só quando ela ou o
     /// tema mudam. None quando não é markdown ou está no código.
-    fn leitura(&mut self, pintor: &egui::Painter, largura: f32) -> Option<Arc<desenho::Composicao>> {
-        let aberta = self.previa.as_mut().filter(|a| a.ler && markdown_pelo_nome(&a.caminho))?;
+    fn leitura(&mut self, pintor: &egui::Painter, largura_corpo: f32) -> Option<Arc<leitura::Documento>> {
+        let tema = leitura::tema_dos_diagramas();
+        let Arvore { previa, diagramas, diagramas_chegados, canal, .. } = self;
+        let aberta = previa.as_mut().filter(|a| a.ler && markdown_pelo_nome(&a.caminho))?;
         let EstadoPrevia::Pronta { previa, .. } = &aberta.estado else { return None };
         if previa.tipo != "texto" {
             return None;
         }
-        let largura = largura.max(80.0);
-        let chave = (largura as u32, cores().fundo);
-        if let Some((l, f, c)) = &aberta.lido
-            && (*l, *f) == chave
+        let largura = leitura::largura_do_texto(largura_corpo);
+        let chave = leitura::chave(largura, *diagramas_chegados);
+        if let Some((k, d)) = &aberta.lido
+            && *k == chave
         {
-            return Some(c.clone());
+            return Some(d.clone());
         }
-        let c = Arc::new(desenho::compor_markdown(pintor, &markdown::ler(&previa.texto), desenho::tinta_da_tela(), largura, 1.0));
-        aberta.lido = Some((chave.0, chave.1, c.clone()));
-        Some(c)
+        let tamanho = |lingua: &str, texto: &str| match diagramas.get(&chave_diagrama(lingua, texto, tema)) {
+            Some(EstadoDiagrama::Pronto { tamanho, .. }) => Some(*tamanho),
+            Some(EstadoDiagrama::Erro(_)) => Some(vec2(largura, 120.0)),
+            _ => None,
+        };
+        let lingua = leitura::diagrama_pelo_nome(&aberta.caminho);
+        let d = Arc::new(if lingua.is_empty() {
+            leitura::montar(pintor, &previa.texto, largura, &tamanho)
+        } else {
+            leitura::montar_diagrama(lingua, &previa.texto, largura, &tamanho)
+        });
+        // Os diagramas que ainda não foram pedidos: o núcleo desenha, um por vez na thread.
+        for dg in &d.diagramas {
+            let k = chave_diagrama(&dg.lingua, &dg.texto, tema);
+            if diagramas.contains_key(&k) {
+                continue;
+            }
+            diagramas.insert(k, EstadoDiagrama::Carregando);
+            let (lingua, texto, ctx) = (dg.lingua.clone(), dg.texto.clone(), pintor.ctx().clone());
+            let largura_pedida = largura as u32;
+            registro::em_segundo_plano(&canal.0, &ctx, move || {
+                let img = api::desenhar_diagrama(&lingua, &texto, tema, largura_pedida).and_then(|png| registro::decodificar(&png, None));
+                Resposta::Diagrama(k, img)
+            });
+        }
+        aberta.lido = Some((chave, d.clone()));
+        Some(d)
     }
 
     fn coluna_previa(&mut self, ui: &mut egui::Ui, corpo: Rect) {
@@ -573,11 +749,12 @@ impl Arvore {
         let ctx = ui.ctx().clone();
         // Rola até a linha pedida uma vez, quando o texto chega.
         let rolar = self.previa.as_mut().is_some_and(|p| matches!(p.estado, EstadoPrevia::Pronta { .. }) && std::mem::take(&mut p.rolar));
-        let lido = self.leitura(ui.painter(), corpo.width() - 2.0 * RECUO_LEITURA);
+        let lido = self.leitura(ui.painter(), corpo.width());
         let Some(aberta) = &self.previa else { return };
         let aberta_linha = aberta.linha;
         let caminho = aberta.caminho.clone();
         let mut mostrar_mesmo_assim = false;
+        let mut ampliar = None;
         match &aberta.estado {
             EstadoPrevia::Carregando => tema::esqueleto(ui.painter(), corpo.shrink(12.0), tema::RAIO_CONTROLE),
             EstadoPrevia::Erro(e) => {
@@ -588,7 +765,11 @@ impl Arvore {
             }
             EstadoPrevia::Pronta { previa, linhas, imagem } => match previa.tipo.as_str() {
                 "texto" => match &lido {
-                    Some(c) => leitura(ui, corpo, c, previa.cortado, &caminho),
+                    Some(d) => {
+                        if let Some(k) = ler(ui, corpo, d, previa.cortado, &caminho, &self.diagramas) {
+                            ampliar = Some(k);
+                        }
+                    }
                     None => texto(ui, corpo, linhas, previa.cortado, &caminho, aberta_linha, rolar),
                 },
                 "imagem" => {
@@ -636,12 +817,181 @@ impl Arvore {
         if mostrar_mesmo_assim {
             self.abrir_previa(&ctx, &caminho, true);
         }
+        if ampliar.is_some() {
+            self.ampliado = ampliar;
+        }
+        self.diagrama_ampliado(&ctx);
+    }
+
+    /// O diagrama ampliado, por cima de tudo: do tamanho dele (ou do que
+    /// cabe na janela), com rolagem; Esc ou clicar fora fecha.
+    fn diagrama_ampliado(&mut self, ctx: &egui::Context) {
+        let Some(k) = self.ampliado else { return };
+        let Some(EstadoDiagrama::Pronto { textura, tamanho }) = self.diagramas.get(&k) else {
+            self.ampliado = None;
+            return;
+        };
+        let tela = ctx.content_rect();
+        let maximo = tela.size() - vec2(96.0, 96.0);
+        // No mínimo o tamanho natural; pequeno, ganha um pouco de zoom.
+        let escala = (maximo.x / tamanho.x).min(maximo.y / tamanho.y).clamp(0.5, 1.6);
+        let tamanho = *tamanho * escala;
+        let textura = textura.clone();
+        let modal = egui::Modal::new(Id::new("diagrama-ampliado")).frame(egui::Frame::NONE).show(ctx, |ui| {
+            egui::ScrollArea::both().max_width(maximo.x).max_height(maximo.y).show(ui, |ui| {
+                ui.add(egui::Image::new(&textura).fit_to_exact_size(tamanho).corner_radius(CornerRadius::same(14)));
+            });
+        });
+        if modal.should_close() {
+            self.ampliado = None;
+        }
     }
 }
 
+/// A cor apagada de cada tipo de arquivo (no tema claro, mais escura para
+/// ler no fundo branco). None: o cinza do texto suave.
+fn cor_do_tipo(nome: &str) -> Option<Color32> {
+    let minusculo = nome.to_ascii_lowercase();
+    let ext = minusculo.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+    let hex = match ext {
+        _ if minusculo.starts_with(".git") => 0xd56b52,
+        "md" | "markdown" | "txt" | "rst" | "adoc" => 0x8f9bb3,
+        "mmd" | "mermaid" => 0xc58ad6,
+        "puml" | "plantuml" | "pu" => 0xd6a05a,
+        "drawio" | "dio" => 0xe0884a,
+        "json" | "yaml" | "yml" | "toml" | "xml" | "ini" | "cfg" | "env" => 0xcbb35a,
+        "ts" | "tsx" => 0x5f93d6,
+        "js" | "jsx" | "mjs" | "cjs" => 0xd6c35a,
+        "rs" => 0xd58a5a,
+        "go" | "mod" | "sum" => 0x5fb3c9,
+        "py" => 0x6f9ed6,
+        "dart" => 0x5fa8d6,
+        "java" | "kt" | "kts" | "gradle" => 0xd67a5a,
+        "sh" | "bash" | "zsh" | "ps1" | "bat" => 0x8fbf6f,
+        "sql" => 0xc9a35f,
+        "css" | "scss" | "less" => 0x6f8fe0,
+        "html" | "htm" | "vue" | "svelte" => 0xe07a5a,
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" => 0x5fb39b,
+        _ => return None,
+    };
+    let c = Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
+    Some(if tema::claro() { tema::misturar(c, cores().texto, 0.3) } else { c })
+}
+
+/// O ícone de uma linha da árvore: a pasta (aberta ou fechada) ou o
+/// arquivo, desenhado pelo tipo e na cor dele.
+pub fn icone_da_entrada(pintor: &egui::Painter, c: egui::Pos2, nome: &str, pasta: bool, aberta: bool, apagado: bool) {
+    let p = cores();
+    let mut cor = if pasta { p.suave } else { cor_do_tipo(nome).unwrap_or(p.suave) };
+    if apagado {
+        cor = cor.gamma_multiply(0.55);
+    }
+    let traco = Stroke::new(1.3, cor);
+    let linha = |pts: Vec<egui::Pos2>| pintor.add(egui::Shape::line(pts, traco));
+    if pasta {
+        if aberta {
+            linha(vec![c + vec2(-6.5, 5.0), c + vec2(-6.5, -4.5), c + vec2(-2.5, -4.5), c + vec2(-1.0, -3.0), c + vec2(4.5, -3.0), c + vec2(4.5, -1.0)]);
+            linha(vec![c + vec2(-6.5, 5.0), c + vec2(-4.5, -0.5), c + vec2(7.0, -0.5), c + vec2(5.0, 5.0), c + vec2(-6.5, 5.0)]);
+        } else {
+            linha(vec![
+                c + vec2(-6.5, -4.5),
+                c + vec2(-2.5, -4.5),
+                c + vec2(-1.0, -3.0),
+                c + vec2(6.5, -3.0),
+                c + vec2(6.5, 5.0),
+                c + vec2(-6.5, 5.0),
+                c + vec2(-6.5, -4.5),
+            ]);
+        }
+        return;
+    }
+    let minusculo = nome.to_ascii_lowercase();
+    let ext = minusculo.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+    let sigla = |texto: &str| {
+        pintor.rect_stroke(Rect::from_center_size(c, vec2(13.0, 11.0)), CornerRadius::same(3), traco, StrokeKind::Middle);
+        pintor.text(c + vec2(0.0, 0.5), Align2::CENTER_CENTER, texto, FontId::proportional(6.5), cor);
+    };
+    match ext {
+        _ if minusculo.starts_with(".git") => {
+            pintor.circle_stroke(c + vec2(-3.0, -4.0), 1.6, traco);
+            pintor.circle_stroke(c + vec2(-3.0, 4.5), 1.6, traco);
+            pintor.circle_stroke(c + vec2(3.5, -1.0), 1.6, traco);
+            pintor.line_segment([c + vec2(-3.0, -2.4), c + vec2(-3.0, 2.9)], traco);
+            linha(vec![c + vec2(3.5, 0.6), c + vec2(3.0, 2.0), c + vec2(-2.0, 2.6)]);
+        }
+        "md" | "markdown" | "txt" | "rst" | "adoc" => {
+            for (y, l) in [(-4.0, 11.0), (-0.5, 11.0), (3.0, 11.0), (6.5, 7.0)] {
+                pintor.line_segment([c + vec2(-5.5, y - 1.0), c + vec2(-5.5 + l, y - 1.0)], traco);
+            }
+        }
+        "mmd" | "mermaid" | "puml" | "plantuml" | "pu" | "drawio" | "dio" => {
+            // Duas caixas ligadas: um diagrama.
+            pintor.rect_stroke(Rect::from_min_size(c + vec2(-6.5, -6.0), vec2(5.5, 4.5)), CornerRadius::same(1), traco, StrokeKind::Middle);
+            pintor.rect_stroke(Rect::from_min_size(c + vec2(1.0, 1.5), vec2(5.5, 4.5)), CornerRadius::same(1), traco, StrokeKind::Middle);
+            linha(vec![c + vec2(-3.75, -1.5), c + vec2(-3.75, 3.75), c + vec2(1.0, 3.75)]);
+        }
+        "json" | "yaml" | "yml" | "toml" | "xml" | "ini" | "cfg" | "env" | "lock" => {
+            linha(vec![
+                c + vec2(-2.0, -6.0),
+                c + vec2(-4.0, -5.0),
+                c + vec2(-4.0, -1.0),
+                c + vec2(-6.0, 0.0),
+                c + vec2(-4.0, 1.0),
+                c + vec2(-4.0, 5.0),
+                c + vec2(-2.0, 6.0),
+            ]);
+            linha(vec![
+                c + vec2(2.0, -6.0),
+                c + vec2(4.0, -5.0),
+                c + vec2(4.0, -1.0),
+                c + vec2(6.0, 0.0),
+                c + vec2(4.0, 1.0),
+                c + vec2(4.0, 5.0),
+                c + vec2(2.0, 6.0),
+            ]);
+        }
+        "ts" | "tsx" => sigla("TS"),
+        "js" | "jsx" | "mjs" | "cjs" => sigla("JS"),
+        "rs" => sigla("RS"),
+        "go" => sigla("GO"),
+        "py" => sigla("PY"),
+        "sql" => {
+            pintor.add(egui::Shape::ellipse_stroke(c + vec2(0.0, -4.0), vec2(5.5, 2.0), traco));
+            pintor.line_segment([c + vec2(-5.5, -4.0), c + vec2(-5.5, 4.5)], traco);
+            pintor.line_segment([c + vec2(5.5, -4.0), c + vec2(5.5, 4.5)], traco);
+            pintor.add(egui::Shape::line(
+                (0..=12)
+                    .map(|i| {
+                        let a = std::f32::consts::PI * i as f32 / 12.0;
+                        c + vec2(5.5 * a.cos(), 4.5 + 2.0 * a.sin())
+                    })
+                    .collect(),
+                traco,
+            ));
+        }
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" => tema::desenhar_icone(pintor, c, tema::Icone::Imagem, cor),
+        "sh" | "bash" | "zsh" | "ps1" | "bat" => {
+            linha(vec![c + vec2(-5.5, -3.5), c + vec2(-2.0, 0.0), c + vec2(-5.5, 3.5)]);
+            pintor.line_segment([c + vec2(0.0, 4.0), c + vec2(5.5, 4.0)], traco);
+        }
+        _ => {
+            let icone = icone_do_arquivo(nome);
+            if matches!(icone, tema::Icone::Codigo) {
+                linha(vec![c + vec2(-2.5, -5.0), c + vec2(-6.5, 0.0), c + vec2(-2.5, 5.0)]);
+                linha(vec![c + vec2(2.5, -5.0), c + vec2(6.5, 0.0), c + vec2(2.5, 5.0)]);
+            } else {
+                // A folha com o canto dobrado.
+                linha(vec![c + vec2(-4.5, -6.0), c + vec2(1.5, -6.0), c + vec2(5.0, -2.5), c + vec2(5.0, 6.0), c + vec2(-4.5, 6.0), c + vec2(-4.5, -6.0)]);
+                linha(vec![c + vec2(1.5, -6.0), c + vec2(1.5, -2.5), c + vec2(5.0, -2.5)]);
+            }
+        }
+    }
+}
+
+/// Se o arquivo se lê formatado: markdown ou um diagrama (.mmd, .puml, .drawio).
 fn markdown_pelo_nome(caminho: &str) -> bool {
     let nome = caminho.rsplit('/').next().unwrap_or(caminho).to_ascii_lowercase();
-    nome.ends_with(".md") || nome.ends_with(".markdown")
+    nome.ends_with(".md") || nome.ends_with(".markdown") || !leitura::diagrama_pelo_nome(&nome).is_empty()
 }
 
 /// O markdown lido: títulos, listas, caixas, tabelas e código formatados,
@@ -651,33 +1001,79 @@ fn raio_do_corpo() -> CornerRadius {
     CornerRadius { nw: 0, ne: 0, sw: tema::RAIO_SUPERFICIE - 2, se: tema::RAIO_SUPERFICIE - 2 }
 }
 
-fn leitura(ui: &mut egui::Ui, corpo: Rect, c: &desenho::Composicao, cortado: bool, caminho: &str) {
-    let p = cores();
-    ui.painter().rect_filled(corpo, raio_do_corpo(), p.fundo);
+/// O documento lido, com os diagramas no lugar. Devolve o diagrama clicado
+/// (para ampliar).
+fn ler(ui: &mut egui::Ui, corpo: Rect, d: &leitura::Documento, cortado: bool, caminho: &str, diagramas: &HashMap<u64, EstadoDiagrama>) -> Option<u64> {
     let faixa_corte = if cortado { 32.0 } else { 0.0 };
-    let area = Rect::from_min_max(corpo.min, corpo.max - vec2(0.0, faixa_corte));
-    let mut filho = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::top_down(egui::Align::Min)));
-    egui::ScrollArea::vertical().id_salt(("previa-ler", caminho)).auto_shrink(false).show(&mut filho, |ui| {
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), c.altura + 2.0 * RECUO_LEITURA), Sense::hover());
-        let origem = r.min.to_vec2() + vec2(RECUO_LEITURA, RECUO_LEITURA);
-        desenho::pintar_pecas(ui.painter(), origem, &c.pecas, p.texto, ui.clip_rect().bottom());
-    });
+    let tema = leitura::tema_dos_diagramas();
+    let mut clicado = None;
+    let mut pintar = |ui: &mut egui::Ui, i: usize, rect: Rect| {
+        let p = leitura::paleta();
+        let dg = &d.diagramas[i];
+        let k = chave_diagrama(&dg.lingua, &dg.texto, tema);
+        let pintor = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect.expand(1.0)));
+        match diagramas.get(&k) {
+            Some(EstadoDiagrama::Pronto { textura, tamanho }) => {
+                let escala = (rect.width() / tamanho.x).min(1.0);
+                let caixa = Rect::from_min_size(pos2(rect.center().x - tamanho.x * escala / 2.0, rect.top()), *tamanho * escala);
+                pintor.image(textura.id(), caixa, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                let r = ui
+                    .interact(caixa, Id::new(("diagrama", caminho, i)), Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::ZoomIn)
+                    .on_hover_text("Clique para ampliar");
+                if r.clicked() {
+                    clicado = Some(k);
+                }
+            }
+            Some(EstadoDiagrama::Erro(e)) => {
+                pintor.rect(
+                    rect,
+                    CornerRadius::same(tema::RAIO_CONTROLE),
+                    leitura::fundo_do_bloco(p),
+                    Stroke::new(1.0, p.erro.gamma_multiply(0.5)),
+                    StrokeKind::Inside,
+                );
+                pintor.circle_filled(pos2(rect.left() + 18.0, rect.top() + 22.0), 3.5, p.erro);
+                let g = pintor.layout(e.clone(), FontId::proportional(13.0), p.texto, rect.width() - 46.0);
+                pintor.galley(pos2(rect.left() + 30.0, rect.top() + 14.0), g, p.texto);
+                let codigo = pintor.layout(dg.texto.clone(), FontId::monospace(11.5), p.suave, rect.width() - 46.0);
+                pintor.galley(pos2(rect.left() + 30.0, rect.top() + 48.0), codigo, p.suave);
+            }
+            _ => {
+                // Desenhando: o código apagado por trás e o aviso por cima.
+                pintor.rect_filled(rect, CornerRadius::same(tema::RAIO_CONTROLE), leitura::fundo_do_bloco(p));
+                let g = pintor.layout(dg.texto.clone(), FontId::monospace(11.5), p.suave.gamma_multiply(0.45), rect.width() - 28.0);
+                pintor.galley(rect.min + vec2(14.0, 14.0), g, p.suave);
+                let nome = match dg.lingua.as_str() {
+                    "plantuml" => "PlantUML",
+                    "drawio" => "draw.io",
+                    _ => "mermaid",
+                };
+                pintor.text(rect.center(), Align2::CENTER_CENTER, format!("Desenhando o diagrama {nome}…"), FontId::proportional(13.0), p.texto);
+            }
+        }
+    };
+    leitura::mostrar(ui, corpo, d, Id::new(("previa-ler", caminho)), raio_do_corpo(), faixa_corte, &mut pintar);
     if cortado {
         faixa_cortado(ui, corpo, faixa_corte);
     }
+    clicado
 }
 
 /// O texto do arquivo: monoespaçado, com número de linha, sem quebra e só as
 /// linhas visíveis desenhadas.
 fn texto(ui: &mut egui::Ui, corpo: Rect, linhas: &[String], cortado: bool, caminho: &str, alvo: Option<usize>, rolar: bool) {
-    let p = cores();
+    // O código segue o tema e a letra da leitura (o "Aa" do cabeçalho).
+    let p = leitura::paleta();
+    let escala = leitura::letra() / leitura::LETRA_PADRAO as f32;
+    let altura_linha = (ALTURA_LINHA_TEXTO * escala).round();
     // O fundo do editor de borda a borda, como num editor de código.
     ui.painter().rect_filled(corpo, raio_do_corpo(), p.terminal_fundo);
     let faixa_corte = if cortado { 32.0 } else { 0.0 };
     let area = Rect::from_min_max(corpo.min + vec2(0.0, 8.0), corpo.max - vec2(0.0, faixa_corte + 8.0));
     let digitos = linhas.len().max(1).to_string().len() as f32;
-    let calha = digitos * 7.5 + 16.0;
-    let fonte = FontId::monospace(12.5);
+    let calha = digitos * 7.5 * escala + 16.0;
+    let fonte = FontId::monospace(12.5 * escala);
     let mut filho = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::top_down(egui::Align::Min)));
     // Barras sólidas: a horizontal aparece sempre que uma linha passa da
     // largura (as flutuantes só surgiam com o mouse em cima, e parecia que a
@@ -686,11 +1082,11 @@ fn texto(ui: &mut egui::Ui, corpo: Rect, linhas: &[String], cortado: bool, camin
     let mut rolagem = egui::ScrollArea::both().id_salt(("previa-texto", caminho)).auto_shrink(false);
     if let Some(n) = alvo.filter(|_| rolar) {
         // A linha achada fica no terço de cima.
-        rolagem = rolagem.vertical_scroll_offset((n.saturating_sub(1) as f32 * ALTURA_LINHA_TEXTO - area.height() / 3.0).max(0.0));
+        rolagem = rolagem.vertical_scroll_offset((n.saturating_sub(1) as f32 * altura_linha - area.height() / 3.0).max(0.0));
     }
-    tema::linhas_coladas(&mut filho, rolagem, ALTURA_LINHA_TEXTO, linhas.len(), |ui, faixa| {
+    tema::linhas_coladas(&mut filho, rolagem, altura_linha, linhas.len(), |ui, faixa| {
         for n in faixa {
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width().max(calha + 8.0), ALTURA_LINHA_TEXTO), Sense::hover());
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width().max(calha + 8.0), altura_linha), Sense::hover());
             if alvo == Some(n + 1) {
                 ui.painter().rect_filled(r, CornerRadius::ZERO, p.alerta.gamma_multiply(0.16));
             }
@@ -799,6 +1195,11 @@ mod testes {
             pastas: HashMap::new(),
             abertas: HashSet::new(),
             cursor: None,
+            vista: String::new(),
+            historico: Vec::new(),
+            diagramas: HashMap::new(),
+            diagramas_chegados: 0,
+            ampliado: None,
             previa: None,
             ler_markdown: true,
             focar: false,
@@ -822,6 +1223,14 @@ mod testes {
         assert_eq!(a.linhas()[1], Linha::Vazia { nivel: 1 });
         assert_eq!(pai("src/main.rs"), Some("src"));
         assert_eq!(pai("README.md"), Some(""));
+        // Entrar em src: ela vira a raiz, sem recuo; voltar devolve a raiz.
+        let ctx = egui::Context::default();
+        a.ir_para(&ctx, "src");
+        assert_eq!(a.linhas(), vec![Linha::Vazia { nivel: 0 }]);
+        assert!(a.pode_voltar());
+        a.voltar(&ctx);
+        assert_eq!(a.vista(), "");
+        assert_eq!(a.cursor.as_deref(), Some("src"));
     }
 
     #[test]

@@ -33,6 +33,9 @@ pub struct Perfil {
     /// O microfone na caixa de mensagem das tarefas (desligado por padrão).
     #[serde(default)]
     pub ditado: bool,
+    /// Como a aba Arquivos mostra o texto lido: "tema;letra;largura" (vazio é o padrão).
+    #[serde(default)]
+    pub leitura: String,
     /// Os comandos falados à abelha, cada item ligado à parte.
     #[serde(flatten)]
     pub voz: OpcoesVoz,
@@ -571,6 +574,14 @@ pub struct AnexoSlide {
     pub largura: u32,
     #[serde(default)]
     pub altura: u32,
+    /// Uma página publicada levada para a reunião: o slide mostra como
+    /// seção com o título, aberta ou fechada (do jeito que ficou).
+    #[serde(default)]
+    pub pagina: i64,
+    #[serde(default)]
+    pub titulo: String,
+    #[serde(default)]
+    pub fechada: bool,
 }
 
 impl AnexoSlide {
@@ -638,6 +649,10 @@ pub struct Slide {
     /// A lousa da tarefa, quando tem itens (os itens vêm sob demanda).
     #[serde(default)]
     pub lousa: Option<ResumoLousa>,
+    /// As páginas levadas para a reunião, separadas dos `anexos` ao chegar
+    /// o deck (os anexos ficam só com as capturas e os vídeos).
+    #[serde(skip)]
+    pub paginas: Vec<AnexoSlide>,
     /// O que a reunião mostra da tarefa: o tópico e a frase do slide e os
     /// cartões da coluna dela na lousa da reunião (o núcleo manda sempre).
     #[serde(default)]
@@ -1249,6 +1264,10 @@ pub fn definir_mascote(perfil: i64, modelo: &str, nome: &str) -> Result<(), Stri
 
 pub fn definir_abelha_fixa(perfil: i64, ligada: bool) -> Result<(), String> {
     chamar::<Ok>("PATCH", &format!("/v1/perfis/{perfil}"), Some(json!({ "abelha_fixa": ligada }))).map(|_| ())
+}
+
+pub fn definir_leitura(perfil: i64, leitura: &str) -> Result<(), String> {
+    chamar::<Ok>("PATCH", &format!("/v1/perfis/{perfil}"), Some(json!({ "leitura": leitura }))).map(|_| ())
 }
 
 pub fn definir_ditado(perfil: i64, ligado: bool) -> Result<(), String> {
@@ -2130,6 +2149,73 @@ pub fn imagem_do_arquivo(origem: Origem, caminho: &str) -> Result<Vec<u8>, Strin
         (200, corpo) => Ok(corpo),
         (status, corpo) => Err(serde_json::from_slice::<Erro>(&corpo).map(|e| e.erro).unwrap_or_else(|_| erro_sem_corpo(status))),
     }
+}
+
+/// O PNG de um diagrama (mermaid, plantuml ou drawio), desenhado pelo
+/// núcleo no `tema` ("escuro" ou "claro"). O PNG vem em dobro.
+pub fn desenhar_diagrama(lingua: &str, texto: &str, tema: &str, largura: u32) -> Result<Vec<u8>, String> {
+    let corpo = serde_json::to_vec(&json!({ "lingua": lingua, "texto": texto, "tema": tema, "largura": largura })).map_err(|e| e.to_string())?;
+    match canal::pedir_bytes("POST", "/v1/diagramas", "application/json", &corpo)? {
+        (200, corpo) => Ok(corpo),
+        (status, corpo) => Err(serde_json::from_slice::<Erro>(&corpo).map(|e| e.erro).unwrap_or_else(|_| erro_sem_corpo(status))),
+    }
+}
+
+/// Uma página HTML que um agente publicou na tarefa.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Pagina {
+    pub id: i64,
+    pub titulo: String,
+    #[serde(default)]
+    pub bytes: usize,
+    #[serde(default)]
+    pub criado_em: String,
+    /// A imagem dela que foi para a daily (0: ainda não foi).
+    #[serde(default)]
+    pub anexo_id: i64,
+}
+
+pub fn paginas(tarefa: i64) -> Result<Vec<Pagina>, String> {
+    chamar("GET", &format!("/v1/tarefas/{tarefa}/paginas"), None)
+}
+
+/// O PNG da página na `largura` (pixels da tela) e na `escala` da tela.
+pub fn imagem_da_pagina(id: i64, largura: u32, escala: f32) -> Result<Vec<u8>, String> {
+    match canal::pedir_bytes("GET", &format!("/v1/paginas/{id}/imagem?largura={largura}&escala={escala:.2}"), "application/json", &[])? {
+        (200, corpo) => Ok(corpo),
+        (status, corpo) => Err(serde_json::from_slice::<Erro>(&corpo).map(|e| e.erro).unwrap_or_else(|_| erro_sem_corpo(status))),
+    }
+}
+
+/// O HTML da página (para abrir no navegador).
+pub fn html_da_pagina(id: i64) -> Result<Vec<u8>, String> {
+    match canal::pedir_bytes("GET", &format!("/v1/paginas/{id}/html"), "application/json", &[])? {
+        (200, corpo) => Ok(corpo),
+        (status, corpo) => Err(serde_json::from_slice::<Erro>(&corpo).map(|e| e.erro).unwrap_or_else(|_| erro_sem_corpo(status))),
+    }
+}
+
+/// Tira a página da daily (o anexo dela sai).
+pub fn tirar_pagina_da_daily(id: i64) -> Result<(), String> {
+    chamar::<Ok>("DELETE", &format!("/v1/paginas/{id}/daily"), None).map(|_| ())
+}
+
+/// Guarda se a seção da página fica fechada no slide.
+pub fn fechar_pagina(id: i64, fechada: bool) -> Result<(), String> {
+    chamar::<Ok>("PATCH", &format!("/v1/paginas/{id}"), Some(json!({ "fechada": fechada }))).map(|_| ())
+}
+
+/// Leva a página para a daily (vira um anexo-imagem da tarefa). Devolve o anexo.
+pub fn pagina_para_daily(id: i64) -> Result<i64, String> {
+    #[derive(Deserialize)]
+    struct R {
+        anexo: i64,
+    }
+    chamar_ate::<R>("POST", &format!("/v1/paginas/{id}/daily"), None, std::time::Duration::from_secs(60)).map(|r| r.anexo)
+}
+
+pub fn remover_pagina(id: i64) -> Result<(), String> {
+    chamar::<Ok>("DELETE", &format!("/v1/paginas/{id}"), None).map(|_| ())
 }
 
 /// O PNG de um anexo.
@@ -3137,4 +3223,113 @@ pub fn rodadas(rotina: i64) -> Result<Vec<Rodada>, String> {
 
 pub fn rodada(id: i64) -> Result<Rodada, String> {
     chamar("GET", &format!("/v1/rodadas/{id}"), None)
+}
+
+// ----------------------------------------------------------------- Levar a Colmeia
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct TarefaParaLevar {
+    pub id: i64,
+    pub titulo: String,
+    pub projeto: String,
+    pub coluna: String,
+    #[serde(default)]
+    pub atualizada_em: String,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct WorkspaceParaLevar {
+    pub id: i64,
+    pub nome: String,
+    pub projetos: usize,
+    pub tarefas: Vec<TarefaParaLevar>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct PerfilParaLevar {
+    pub id: i64,
+    pub nome: String,
+    pub workspaces: Vec<WorkspaceParaLevar>,
+    pub bancos: usize,
+    pub conhecimento: usize,
+    pub rotinas: usize,
+    pub comandos: usize,
+    pub contas_ia: usize,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct ConteudoParaLevar {
+    pub perfis: Vec<PerfilParaLevar>,
+    #[serde(default)]
+    pub pasta: String,
+    #[serde(default)]
+    pub chaveiro: bool,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct ProjetoNoPacote {
+    pub id: i64,
+    pub nome: String,
+    pub caminho: String,
+    #[serde(default)]
+    pub workspace: String,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Manifesto {
+    #[serde(default)]
+    pub versao: String,
+    #[serde(default)]
+    pub criado_em: String,
+    #[serde(default)]
+    pub perfis: Vec<String>,
+    #[serde(default)]
+    pub projetos: Vec<ProjetoNoPacote>,
+    #[serde(default)]
+    pub tarefas: usize,
+    #[serde(default)]
+    pub anexos: usize,
+    #[serde(default)]
+    pub paginas: usize,
+    #[serde(default)]
+    pub conversas: usize,
+    #[serde(default)]
+    pub senhas: usize,
+    #[serde(default)]
+    pub contas: usize,
+    #[serde(default)]
+    pub bytes: i64,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct LeituraPacote {
+    #[serde(default)]
+    pub pede_senha: bool,
+    pub manifesto: Option<Manifesto>,
+    #[serde(default)]
+    pub nova: bool,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct PacoteTrazido {
+    #[serde(default)]
+    pub senhas: usize,
+}
+
+pub fn conteudo_para_levar() -> Result<ConteudoParaLevar, String> {
+    chamar("GET", "/v1/pacote/conteudo", None)
+}
+
+/// Gera o arquivo: com muitas imagens, leva alguns minutos.
+pub fn gerar_pacote(opcoes: serde_json::Value) -> Result<Manifesto, String> {
+    chamar_ate("POST", "/v1/pacote/gerar", Some(opcoes), std::time::Duration::from_secs(900))
+}
+
+pub fn ler_pacote(caminho: &str, senha: &str) -> Result<LeituraPacote, String> {
+    chamar_ate("POST", "/v1/pacote/ler", Some(json!({ "caminho": caminho, "senha": senha })), std::time::Duration::from_secs(120))
+}
+
+pub fn trazer_pacote(caminho: &str, senha: &str, pastas: &std::collections::HashMap<i64, String>) -> Result<PacoteTrazido, String> {
+    let pastas: serde_json::Map<String, serde_json::Value> = pastas.iter().map(|(id, p)| (id.to_string(), json!(p))).collect();
+    chamar_ate("POST", "/v1/pacote/trazer", Some(json!({ "caminho": caminho, "senha": senha, "pastas": pastas })), std::time::Duration::from_secs(900))
 }
