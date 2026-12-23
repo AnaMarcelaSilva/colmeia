@@ -91,6 +91,7 @@ func (c *Cliente) acordar() {
 
 type Sessao struct {
 	ID        int64
+	inicio    time.Time
 	pty       Pty
 	fim       chan struct{} // fechado quando o programa do terminal termina
 	lido      chan struct{} // fechado quando Ler termina, depois de avisar o fim
@@ -123,11 +124,14 @@ type Sessao struct {
 }
 
 func NovaSessao(id int64, pty Pty, bytes *atomic.Int64) *Sessao {
-	s := &Sessao{ID: id, pty: pty, fim: make(chan struct{}), lido: make(chan struct{}), clientes: map[*Cliente]struct{}{}, bytes: bytes}
+	s := &Sessao{ID: id, inicio: time.Now(), pty: pty, fim: make(chan struct{}), lido: make(chan struct{}), clientes: map[*Cliente]struct{}{}, bytes: bytes}
 	s.liberado = sync.NewCond(&s.mu)
 	s.tela = novaTela(TamanhoPadrao)
 	return s
 }
+
+// Inicio é quando o programa do terminal foi aberto.
+func (s *Sessao) Inicio() time.Time { return s.inicio }
 
 // DefinirTamanho conta à grade o tamanho com que o terminal foi aberto.
 func (s *Sessao) DefinirTamanho(t Tamanho) {

@@ -2510,6 +2510,50 @@ pub fn plano_do_agente(agente: i64) -> Result<PlanoAgente, String> {
     chamar("GET", &format!("/v1/agentes/{agente}/plano"), None)
 }
 
+/// Um agente que o Claude Code abriu dentro da conversa. `inicio` e `ultima`
+/// (a última coisa que ele fez) em segundos Unix.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Subagente {
+    pub id: String,
+    #[serde(default)]
+    pub tipo: String,
+    #[serde(default)]
+    pub descricao: String,
+    /// "rodando", "terminou", "parou" ou "erro".
+    pub estado: String,
+    #[serde(default)]
+    pub inicio: i64,
+    #[serde(default)]
+    pub ultima: i64,
+    #[serde(default)]
+    pub passo: Option<MensagemSessao>,
+    #[serde(default)]
+    pub ferramentas: u32,
+}
+
+impl Subagente {
+    pub fn rodando(&self) -> bool {
+        self.estado == "rodando"
+    }
+}
+
+pub fn subagentes_do_agente(agente: i64) -> Result<Vec<Subagente>, String> {
+    #[derive(Deserialize)]
+    struct Lista {
+        subagentes: Vec<Subagente>,
+    }
+    chamar::<Lista>("GET", &format!("/v1/agentes/{agente}/subagentes"), None).map(|l| l.subagentes)
+}
+
+/// As últimas `maximo` mensagens da conversa de um subagente.
+pub fn conversa_do_subagente(agente: i64, subagente: &str, maximo: usize) -> Result<Vec<MensagemSessao>, String> {
+    #[derive(Deserialize)]
+    struct Conversa {
+        mensagens: Vec<MensagemSessao>,
+    }
+    chamar::<Conversa>("GET", &format!("/v1/agentes/{agente}/subagentes/{subagente}?max={maximo}"), None).map(|c| c.mensagens)
+}
+
 /// As últimas `linhas` do terminal do agente (o núcleo guarda até 200).
 pub fn texto_do_agente(agente: i64, linhas: usize) -> Result<TextoAgente, String> {
     chamar("GET", &format!("/v1/agentes/{agente}/texto?linhas={linhas}"), None)

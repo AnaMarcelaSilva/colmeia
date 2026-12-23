@@ -40,7 +40,7 @@ impl Modo {
 
 /// O espaço do seletor na fileira das fichas.
 pub const LARGURA_MODOS: f32 = 260.0;
-const VAO: f32 = 10.0;
+pub const VAO: f32 = 10.0;
 const ALTURA_CABECA: f32 = 40.0;
 
 /// O seletor Terminal, Plano e Dividida. Devolve o modo clicado.

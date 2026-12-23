@@ -56,6 +56,8 @@ func (s *Servidor) rotasAgente(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/agente/plano", s.doAgente(s.agenteLerPlano))
 	mux.HandleFunc("PUT /v1/agente/plano", s.doAgente(s.agenteMostrarPlano))
 	mux.HandleFunc("PATCH /v1/agente/plano", s.doAgente(s.agenteAtualizarPlano))
+	mux.HandleFunc("GET /v1/agente/subagentes", s.doAgente(s.agenteListarSubagentes))
+	mux.HandleFunc("GET /v1/agente/subagentes/{sub}", s.doAgente(s.agenteLerSubagente))
 	mux.HandleFunc("GET /v1/agente/conhecimento", s.doAgente(s.agenteLerConhecimento))
 	mux.HandleFunc("POST /v1/agente/conhecimento", s.doAgente(s.agenteAnotarConhecimento))
 	mux.HandleFunc("GET /v1/agente/comandos", s.doAgente(s.agenteListarPlays))

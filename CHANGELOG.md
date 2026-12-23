@@ -4,6 +4,10 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e as
 
 ## [Não lançado]
 
+### Adicionado
+
+- **Ver os subagentes do Claude Code:** quando o Claude Code abre agentes dentro da conversa (em segundo plano ou não), a aba Terminal ganha o botão Subagentes, com quantos estão rodando. Ele abre um painel ao lado do terminal com cada um: o que faz, há quanto tempo, o último passo e, depois de 10 minutos quieto, há quanto tempo não há novidade. Clicar num deles mostra a conversa dele, que anda enquanto ele trabalha. Vale também em tela cheia. O agente ganhou as ferramentas `listar_subagentes` e `ler_subagente` para responder o que está rodando.
+
 ## [0.6.1] · 22/12/2026
 
 ### Adicionado
@@ -121,7 +125,7 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e as
 - **Concluir tira os agentes:** levar a tarefa ao Concluído remove os agentes dela, como o Remover de cada um. O que eles fizeram continua na linha do tempo.
 - **Pergunta livre com IA guardada:** a opção que usa tokens saiu do menu e dos ajustes desta versão, e a pergunta não é mandada mesmo num perfil que a tinha ligado. Continua no núcleo, para voltar quando for a hora.
 
-### Novo
+### Adicionado
 
 - **O agente cria e move tarefas a seu pedido:** `criar_tarefa` cria uma tarefa no projeto dele (no Backlog ou na coluna pedida, com a explicação na descrição), `listar_tarefas` mostra as do projeto e `mover_tarefa` leva a sua ou outra tarefa do projeto para qualquer coluna do quadro, inclusive direto ao Concluído quando você disser que já terminou. As descrições das ferramentas pedem que só aconteça quando você mandar na conversa.
 - **Rotina desde a última tag:** o período "Desde a última tag" pega os commits de cada projeto desde a última tag dele (a versão lançada) e o quadro desde a tag mais antiga entre os projetos; sem tag, os últimos 30 dias. Serve para montar o changelog da versão quando você mandar, sem data fixa. E os projetos cadastrados como pasta que são um repositório git passaram a entrar nos commits das rotinas.
@@ -163,7 +167,7 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e as
 - **Dois cliques abrem o ramo:** no projeto ou na tarefa da árvore, além da seta.
 - **A logo leva para todos os projetos.**
 
-### Novo
+### Adicionado
 
 - **Renomear tarefa:** no botão direito do cartão (ou no "⋯") e, na daily, editando a frase, o título também muda. O título novo vale no quadro, na daily, na sprint e no histórico; a branch e a pasta não mudam.
 - **Concluir direto do cartão:** o menu do cartão tem "Concluir" em qualquer coluna, sem passar pela Revisão.

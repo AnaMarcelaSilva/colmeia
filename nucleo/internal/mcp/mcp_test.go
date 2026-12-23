@@ -41,6 +41,12 @@ func (n *nucleoFalso) Pedir(ctx context.Context, metodo, caminho string, corpo a
 		return 200, []byte(`{"lousa":3,"ids":[7,8,9],"refs":{"a":7,"b":8}}`), nil
 	case caminho == "/v1/agente/coluna":
 		return 200, []byte(`{"tarefa":1,"coluna":"concluido"}`), nil
+	case caminho == "/v1/agente/subagentes?agente=3":
+		return 200, []byte(`{"agora":100000,"subagentes":[{"id":"a1","tipo":"general-purpose","descricao":"Testando o carrossel","estado":"rodando","inicio":46780,"ultima":96400,"ferramentas":4,"passo":{"tipo":"ferramenta","nome":"Bash","argumento":"npm test"}},{"id":"a2","tipo":"Explore","descricao":"Achar o cupom","estado":"terminou","inicio":1000,"ultima":1130,"ferramentas":9}]}`), nil
+	case caminho == "/v1/agente/subagentes":
+		return 200, []byte(`{"agora":100000,"subagentes":[]}`), nil
+	case caminho == "/v1/agente/subagentes/a1?max=20":
+		return 200, []byte(`{"mensagens":[{"tipo":"voce","texto":"Teste o carrossel","hora":"09:10"},{"tipo":"ferramenta","nome":"Bash","argumento":"npm test","hora":"09:11"},{"tipo":"agente","texto":"Passou.","hora":"09:12"}]}`), nil
 	case caminho == "/v1/agente/plano" && metodo == "GET":
 		return 200, []byte(`{"texto":"# Cupom\n1. limitar","cortado":false}`), nil
 	case caminho == "/v1/agente/plano":
@@ -149,7 +155,7 @@ func TestServidorMCP(t *testing.T) {
 	for _, f := range ferramentas {
 		nomes = append(nomes, f.(map[string]any)["name"].(string))
 	}
-	if strings.Join(nomes, ",") != "ler_tarefa,ler_nota,complementar_nota,escrever_nota,mover_tarefa,criar_tarefa,listar_projetos,transferir_tarefa,listar_tarefas,anexar_imagem,publicar_pagina,mostrar_plano,ler_plano,atualizar_plano,abrir_navegador,capturar_navegador,concluir_pedido,ler_lousa,acrescentar_a_lousa,apagar_da_lousa,ler_quadro_da_reuniao,montar_quadro_da_reuniao,escrever_quadro_da_reuniao,ler_conhecimento,anotar_conhecimento,listar_plays,propor_play,listar_bancos,consultar_banco" {
+	if strings.Join(nomes, ",") != "ler_tarefa,ler_nota,complementar_nota,escrever_nota,mover_tarefa,criar_tarefa,listar_projetos,transferir_tarefa,listar_tarefas,anexar_imagem,publicar_pagina,mostrar_plano,ler_plano,atualizar_plano,listar_subagentes,ler_subagente,abrir_navegador,capturar_navegador,concluir_pedido,ler_lousa,acrescentar_a_lousa,apagar_da_lousa,ler_quadro_da_reuniao,montar_quadro_da_reuniao,escrever_quadro_da_reuniao,ler_conhecimento,anotar_conhecimento,listar_plays,propor_play,listar_bancos,consultar_banco" {
 		t.Errorf("ferramentas: %v", nomes)
 	}
 
@@ -192,6 +198,18 @@ func TestServidorMCP(t *testing.T) {
 	}
 	if texto, erro := resultado(t, c.chamar(22, "ler_plano", `{}`)); erro || texto != "# Cupom\n1. limitar" {
 		t.Errorf("ler_plano: %q %v", texto, erro)
+	}
+	// Os subagentes: a lista em frases e a conversa de um.
+	if texto, erro := resultado(t, c.chamar(24, "listar_subagentes", `{"agente":3}`)); erro ||
+		!strings.Contains(texto, "a1 · Testando o carrossel (general-purpose) · rodando há 14h47 · sem novidade há 1h00 · 4 ferramentas · último passo: Bash npm test") ||
+		!strings.Contains(texto, "a2 · Achar o cupom (Explore) · terminou, levou 2 min") {
+		t.Errorf("listar_subagentes: %q %v", texto, erro)
+	}
+	if texto, erro := resultado(t, c.chamar(25, "listar_subagentes", `{}`)); erro || !strings.Contains(texto, "Nenhum subagente") {
+		t.Errorf("sem subagentes: %q %v", texto, erro)
+	}
+	if texto, erro := resultado(t, c.chamar(26, "ler_subagente", `{"id":"a1"}`)); erro || texto != "[09:10] pedido: Teste o carrossel\n[09:11] ferramenta: Bash npm test\n[09:12] subagente: Passou." {
+		t.Errorf("ler_subagente: %q %v", texto, erro)
 	}
 	if texto, erro := resultado(t, c.chamar(23, "atualizar_plano", `{"de":"limitar","para":"limitar ao subtotal"}`)); erro || nucleo.pedidos[len(nucleo.pedidos)-1] != "PATCH /v1/agente/plano" {
 		t.Errorf("atualizar_plano: %q %v", texto, erro)

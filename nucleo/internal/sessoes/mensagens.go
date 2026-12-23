@@ -55,6 +55,12 @@ type parteDoConteudo struct {
 // Mensagens lê as últimas `maximo` mensagens da conversa no arquivo. Sem o
 // arquivo, devolve a lista vazia e os.ErrNotExist.
 func Mensagens(caminho string, maximo int) ([]Mensagem, error) {
+	return mensagens(caminho, maximo, false)
+}
+
+// mensagens lê a conversa principal ou, com `paralela`, a de um subagente
+// (o arquivo dele só tem linhas marcadas como paralelas).
+func mensagens(caminho string, maximo int, paralela bool) ([]Mensagem, error) {
 	arquivo, err := os.Open(caminho)
 	if err != nil {
 		return []Mensagem{}, err
@@ -78,7 +84,7 @@ func Mensagens(caminho string, maximo int) ([]Mensagem, error) {
 			primeira = false
 			continue
 		}
-		lista = append(lista, daLinha(leitor.Bytes())...)
+		lista = append(lista, daLinha(leitor.Bytes(), paralela)...)
 	}
 	if len(lista) > maximo {
 		lista = lista[len(lista)-maximo:]
@@ -86,12 +92,12 @@ func Mensagens(caminho string, maximo int) ([]Mensagem, error) {
 	return lista, nil
 }
 
-func daLinha(b []byte) []Mensagem {
+func daLinha(b []byte, paralela bool) []Mensagem {
 	if !bytes.Contains(b, []byte(`"message"`)) {
 		return nil
 	}
 	var l linhaDoArquivo
-	if json.Unmarshal(b, &l) != nil || l.Meta || l.Paralela || l.Compactacao {
+	if json.Unmarshal(b, &l) != nil || l.Meta || l.Paralela != paralela || l.Compactacao {
 		return nil
 	}
 	if l.Tipo != "user" && l.Tipo != "assistant" {
