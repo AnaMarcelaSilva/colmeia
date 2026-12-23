@@ -4,6 +4,10 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e as
 
 ## [Não lançado]
 
+### Mudado
+
+- **Blocos de copiar mais bonitos no terminal:** o código da resposta do Claude Code ganhou as cores da Colmeia (palavras-chave, textos, números, comentários, comandos e opções), também quando o agente não diz a linguagem, num bloco com folga em volta e largura de leitura, sem a etiqueta. O botão de copiar tem ícone novo, fica no meio da altura do bloco e aparece um só por vez: no bloco sob o ponteiro ou, sem nenhum, no último. A resposta inteira passou para o botão direito, em "Copiar a última resposta".
+
 ## [0.6.1] · 22/12/2026
 
 ### Adicionado

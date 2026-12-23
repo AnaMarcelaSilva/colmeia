@@ -1216,6 +1216,8 @@ pub enum Icone {
     Ajustar,
     Lousa,
     Duplicar,
+    /// Copiar para a área de transferência.
+    Copiar,
     Apagar,
     // Bancos de dados: a árvore, os selos da conexão e o cancelar.
     Banco,
@@ -1387,6 +1389,12 @@ pub fn desenhar_icone(pintor: &egui::Painter, c: Pos2, icone: Icone, cor: Color3
         Icone::Duplicar => {
             pintor.rect_stroke(Rect::from_min_size(c + vec2(-6.0, -6.0), vec2(9.0, 9.0)), CornerRadius::same(2), traco, egui::StrokeKind::Middle);
             pintor.rect_stroke(Rect::from_min_size(c + vec2(-3.0, -3.0), vec2(9.0, 9.0)), CornerRadius::same(2), traco, egui::StrokeKind::Middle);
+        }
+        Icone::Copiar => {
+            // A folha da frente inteira; da de trás, só o que ela não cobre.
+            pintor.rect_stroke(Rect::from_min_size(c + vec2(-2.5, -2.5), vec2(9.0, 9.0)), CornerRadius::same(2), traco, egui::StrokeKind::Middle);
+            let atras = [(-4.7, 2.5), (-5.9, 2.0), (-6.5, 0.8), (-6.5, -4.5), (-5.9, -5.9), (-4.5, -6.5), (0.8, -6.5), (2.0, -5.9), (2.5, -4.7)];
+            pintor.add(Shape::line(atras.map(|(x, y)| c + vec2(x, y)).to_vec(), traco));
         }
         Icone::Apagar => {
             pintor.line_segment([c + vec2(-6.0, -4.0), c + vec2(6.0, -4.0)], traco);
