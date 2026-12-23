@@ -11,7 +11,7 @@ mod arvore;
 mod conexao;
 mod console;
 mod pedido;
-mod sql;
+pub mod sql;
 mod sugestao;
 
 use std::collections::HashMap;

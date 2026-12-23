@@ -391,7 +391,7 @@ impl TerminalAgente {
             self.ler_teclado(ui, &mut term, &mut edicao);
         }
 
-        // Os trechos que se copiam: a moldura vai por baixo do texto.
+        // Os trechos que se copiam: o bloco vai por baixo do texto.
         if em_foco && !self.destaques.vazio() {
             let grade = copiar::Grade { origem: rect.min + egui::vec2(margem, margem), letra, direita: rect.right() - margem };
             let mut filho = ui.new_child(egui::UiBuilder::new().id_salt("copiar").max_rect(rect));
@@ -413,6 +413,8 @@ impl TerminalAgente {
         // A última cor convertida: as células vizinhas quase sempre repetem.
         let mut ultima_cor: (Option<(Color, Flags)>, Color32) = (None, cores().terminal_texto);
         let mut linha_atual = 0;
+        // A letra da linha, como em `linhas_da_tela`: é por ela que o código tem cor.
+        let mut letra_atual = 0;
         let selecao = conteudo.selection;
         let fundo_selecao = cores().destaque.gamma_multiply(0.35);
         let desenhar = |trabalho: &mut LayoutJob, linha: i32| {
@@ -426,6 +428,7 @@ impl TerminalAgente {
                 fechar_trecho(&mut trabalho, &mut trecho, cor_trecho, &fonte);
                 desenhar(&mut trabalho, linha_atual);
                 linha_atual = linha;
+                letra_atual = 0;
             }
             if celula.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
                 continue;
@@ -443,6 +446,9 @@ impl TerminalAgente {
                 ultima_cor = (Some(chave), c);
                 c
             };
+            let do_codigo = if em_foco { self.destaques.cor(linha.max(0) as usize, letra_atual) } else { None };
+            letra_atual += 1;
+            let cor = do_codigo.unwrap_or(cor);
             if cor != cor_trecho {
                 fechar_trecho(&mut trabalho, &mut trecho, cor_trecho, &fonte);
                 cor_trecho = cor;
@@ -468,6 +474,11 @@ impl TerminalAgente {
             let texto = texto_selecionado(&term, &edicao);
             if ui.add_enabled(texto.is_some(), egui::Button::new("Copiar")).clicked() {
                 ui.ctx().copy_text(texto.unwrap_or_default());
+                ui.close();
+            }
+            if self.destaques.tem_resposta() && ui.button("Copiar a última resposta").clicked() {
+                self.destaques.copiar_resposta(ui.ctx());
+                ui.memory_mut(|m| m.request_focus(resposta.id));
                 ui.close();
             }
             // Só na caixa de texto do Claude Code.

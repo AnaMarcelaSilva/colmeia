@@ -37,6 +37,7 @@ mod paginas;
 mod pedido;
 mod plano;
 mod quadro;
+mod realce;
 mod registro;
 mod rotinas;
 mod sistema;

@@ -1094,8 +1094,9 @@ fn plano_na_tarefa_e_em_tela_cheia() {
     foto_da_colmeia(&mut h, "terminal-tela-cheia-plano");
 }
 
-/// Os trechos da resposta com a moldura e o botão. Clicar copia o original:
-/// o comando que o terminal partiu em duas linhas vai numa só.
+/// Os trechos da resposta em blocos, com as cores do código e um botão só: o
+/// do bloco sob o ponteiro. Clicar copia o original: o comando que o terminal
+/// partiu em duas linhas vai numa só.
 #[test]
 fn copiar_do_terminal() {
     use crate::copiar::testes::{NO_TERMINAL, da_resposta};
@@ -1108,8 +1109,12 @@ fn copiar_do_terminal() {
         t.mostrar(ui, 13.0, true);
     });
     h.run();
+    // Sem o ponteiro num bloco, o botão é o do último.
+    assert!(h.get_by_label("Copiar o código").rect().top() > 680.0);
+    h.hover_at(egui::pos2(300.0, 130.0));
+    h.run();
     foto(&mut h, "copiar-do-terminal");
-    h.get_all_by_label("Copiar o código").next().expect("o primeiro código").click();
+    h.get_by_label("Copiar o código").click();
     h.step();
     let copiado = h.output().platform_output.commands.iter().find_map(|c| match c {
         egui::OutputCommand::CopyText(t) => Some(t.clone()),
