@@ -29,6 +29,8 @@ enum Clique {
     Passo(isize),
     /// O terminal, o plano ou os dois (sem as fichas, o seletor fica aqui).
     Modo(plano::Modo),
+    /// Abre ou fecha o painel dos subagentes.
+    Subagentes,
     Sair,
 }
 
@@ -101,6 +103,7 @@ impl Colmeia {
                 }
             }
             Some(Clique::Modo(modo)) => self.mudar_modo_do_plano(modo),
+            Some(Clique::Subagentes) => self.abrir_subagentes(!self.subagentes.a_vista(foco)),
             Some(Clique::Sair) => {
                 self.sair_do_terminal_cheio(&ctx);
                 // O clique tirou o teclado do terminal: ele volta.
@@ -131,6 +134,12 @@ impl Colmeia {
             direita.add_space(8.0);
             if let Some(modo) = plano::escolher_modo(&mut direita, self.planos.modo) {
                 clique = Some(Clique::Modo(modo));
+            }
+        }
+        if agentes.len() == 1 && self.subagentes.tem(foco) {
+            direita.add_space(8.0);
+            if self.subagentes.botao(&mut direita, foco) {
+                clique = Some(Clique::Subagentes);
             }
         }
         let fim = direita.min_rect().left() - 12.0;

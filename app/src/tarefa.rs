@@ -17,6 +17,7 @@ use super::{CLARAO, Colmeia, Pedido, RespostaNavegador, TITULO_MINIMO, Tela, car
 use crate::compositor::Compositor;
 use crate::dados::{AgenteTela, Coluna};
 use crate::plano::Modo;
+use crate::subagentes::{self, Subagentes};
 use crate::tema::{self, EstadoVisual, TipoAviso, cores, texto_forte};
 use crate::{api, arquivos, descricao, gaveta, sistema, terminal};
 
@@ -365,7 +366,13 @@ impl Colmeia {
         let borda = borda_do_cartao(visual, Compositor::com_foco(ui.ctx()));
         if !self.demo {
             let contexto = self.modelo.uso.contextos.get(&foco).map_or(0, |c| c.usado);
+            let modo = self.planos.modo;
             self.planos.acompanhar(ui.ctx(), &em_foco, contexto);
+            // O agente mostrou um plano: ele toma o lugar do painel.
+            if self.planos.modo != modo {
+                self.subagentes.abrir(false);
+            }
+            self.subagentes.acompanhar(ui.ctx(), &em_foco, contexto, agora);
             self.copias.acompanhar(ui.ctx(), &em_foco, contexto);
             if let Some(t) = self.terminais.get_mut(&foco) {
                 t.destacar(self.copias.do_agente(foco));
@@ -376,8 +383,15 @@ impl Colmeia {
         // O cartão do terminal: o terminal em cima e a caixa de mensagem no pé.
         let altura_msg = self.compositor.altura();
         let terminal_rect = Rect::from_min_max(coluna.min + vec2(8.0, 8.0), pos2(coluna.right() - 8.0, coluna.bottom() - altura_msg - 2.0 * MARGEM_CARTAO));
-        // Com um plano, o miolo do cartão é o terminal, o plano ou os dois.
-        let (do_terminal, do_plano) = self.planos.dividir(foco, terminal_rect);
+        // Com um plano, o miolo do cartão é o terminal, o plano ou os dois; o
+        // painel dos subagentes, aberto, fica com a metade da direita.
+        let (do_terminal, do_plano, dos_subagentes) = if self.subagentes.a_vista(foco) {
+            let (terminal, painel) = Subagentes::dividir(terminal_rect);
+            (Some(terminal), None, Some(painel))
+        } else {
+            let (terminal, plano) = self.planos.dividir(foco, terminal_rect);
+            (terminal, plano, None)
+        };
         match do_terminal {
             Some(rect) => pedidos.push(self.terminal_em_foco(ui, coluna, rect, borda, &em_foco, agora)),
             None => {
@@ -386,6 +400,11 @@ impl Colmeia {
         }
         if let Some(rect) = do_plano {
             self.planos.mostrar(ui, rect, foco);
+        }
+        if let Some(rect) = dos_subagentes
+            && let Some(subagentes::Pedido::Fechar) = self.subagentes.mostrar(ui, rect, foco, subagentes::agora())
+        {
+            self.abrir_subagentes(false);
         }
         // O aviso do rodapé fica sobre o terminal, sem cobrir a caixa de mensagem.
         self.ancora_aviso = Some(terminal_rect.center_bottom() - vec2(0.0, 16.0));
@@ -421,8 +440,23 @@ impl Colmeia {
     /// ele volta a receber o teclado.
     pub(super) fn mudar_modo_do_plano(&mut self, modo: Modo) {
         self.planos.modo = modo;
+        self.subagentes.abrir(false);
         if modo != Modo::Plano
             && let Tela::Tarefa { foco, .. } = self.tela
+            && let Some(t) = self.terminais.get(&foco)
+        {
+            t.focar();
+        }
+    }
+
+    /// Abre ou fecha o painel dos subagentes. Ele divide a tela com o
+    /// terminal, então o plano sai; o teclado continua no terminal.
+    pub(super) fn abrir_subagentes(&mut self, abrir: bool) {
+        if abrir {
+            self.planos.modo = Modo::Terminal;
+        }
+        self.subagentes.abrir(abrir);
+        if let Tela::Tarefa { foco, .. } = self.tela
             && let Some(t) = self.terminais.get(&foco)
         {
             t.focar();
@@ -497,6 +531,16 @@ impl Colmeia {
             let mut filho = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::right_to_left(egui::Align::Center)));
             if let Some(modo) = crate::plano::escolher_modo(&mut filho, self.planos.modo) {
                 self.mudar_modo_do_plano(modo);
+            }
+            fim = r.left() - 12.0;
+        }
+        if self.subagentes.tem(foco) {
+            let direita = fim.min(cartao.right());
+            let largura = ui.painter().layout_no_wrap(self.subagentes.rotulo(foco), tema::forte(13.0), p.texto).size().x + 28.0;
+            let r = Rect::from_min_size(pos2(direita - largura, faixa.top() + 6.0), vec2(largura, 32.0));
+            let mut filho = ui.new_child(egui::UiBuilder::new().max_rect(r));
+            if self.subagentes.botao(&mut filho, foco) {
+                self.abrir_subagentes(!self.subagentes.a_vista(foco));
             }
             fim = r.left() - 12.0;
         }

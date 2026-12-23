@@ -1094,6 +1094,87 @@ fn plano_na_tarefa_e_em_tela_cheia() {
     foto_da_colmeia(&mut h, "terminal-tela-cheia-plano");
 }
 
+/// O painel dos subagentes: abre pelo botão, troca de conversa no clique e
+/// sai ao escolher um modo do plano; em tela cheia, o botão vai para a faixa.
+#[test]
+fn subagentes_na_tarefa() {
+    use crate::api::{MensagemSessao, Subagente};
+    let m = |tipo: &str, texto: &str, nome: &str, argumento: &str| MensagemSessao {
+        tipo: tipo.into(),
+        texto: texto.into(),
+        nome: nome.into(),
+        argumento: argumento.into(),
+        hora: "09:11".into(),
+    };
+    let agora = crate::subagentes::agora();
+    let sub = |id: &str, descricao: &str, tipo: &str, estado: &str, ha: i64, quieto: i64, passo| Subagente {
+        id: id.into(),
+        tipo: tipo.into(),
+        descricao: descricao.into(),
+        estado: estado.into(),
+        // Meio minuto de folga: o teste não troca de minuto no meio.
+        inicio: agora - ha - 30,
+        ultima: agora - quieto - 30,
+        passo: Some(passo),
+        ferramentas: 12,
+    };
+    let lista = vec![
+        sub(
+            "a1",
+            "Testando carrossel de depoimentos",
+            "general-purpose",
+            "rodando",
+            14 * 3600 + 47 * 60,
+            14 * 3600,
+            m("ferramenta", "", "Bash", "npm run test:carrossel -- --watch"),
+        ),
+        sub("a2", "Conferindo o contraste dos botões", "general-purpose", "rodando", 180, 0, m("agente", "Falta o botão de comprar no tema claro.", "", "")),
+        sub("a3", "Achar onde o cupom é aplicado", "Explore", "terminou", 5000, 4700, m("agente", "O desconto é aplicado em desconto.ts.", "", "")),
+    ];
+    let conversa = [
+        m("voce", "Teste o carrossel de depoimentos da página inicial no celular e no computador.", "", ""),
+        m("agente", "Vou abrir a página e ver como o carrossel se comporta nas duas larguras.", "", ""),
+        m("ferramenta", "", "Read", "/loja-web/src/Carrossel.tsx"),
+        m("ferramenta", "", "Bash", "npm run dev"),
+        m(
+            "agente",
+            "No celular ele passa sozinho e para no toque. No computador, a seta da direita **não** chega ao último depoimento. Vou rodar os testes dele.",
+            "",
+            "",
+        ),
+        m("ferramenta", "", "Bash", "npm run test:carrossel -- --watch"),
+    ];
+    let mut h = colmeia_na_tarefa();
+    h.state_mut().planos = Planos::de_teste(610, Modo::Dividida, PLANO_FICTICIO);
+    h.state_mut().subagentes = crate::subagentes::Subagentes::de_teste(610, false, lista, &conversa);
+    passos(&mut h);
+    h.get_by_label("Subagentes").click();
+    passos(&mut h);
+    h.run_steps(12);
+    assert!(h.state().subagentes.a_vista(610));
+    assert_eq!(h.state().planos.modo, Modo::Terminal);
+    foto_da_colmeia(&mut h, "tarefa-com-subagentes");
+
+    h.get_by_label("subagente Achar onde o cupom é aplicado").click();
+    passos(&mut h);
+    h.get_by_label("subagente Testando carrossel de depoimentos").click();
+    h.key_press(egui::Key::F11);
+    passos(&mut h);
+    h.run_steps(12);
+    assert!(h.state().terminal_cheio.ligado);
+    foto_da_colmeia(&mut h, "terminal-tela-cheia-subagentes");
+
+    h.get_by_label("fechar subagentes").click();
+    passos(&mut h);
+    assert!(!h.state().subagentes.a_vista(610));
+    h.get_by_label("Subagentes").click();
+    passos(&mut h);
+    h.key_press_modifiers(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::R);
+    passos(&mut h);
+    assert!(!h.state().subagentes.a_vista(610));
+    assert!(h.state().planos.so_o_plano(610));
+}
+
 /// Os trechos da resposta com a moldura e o botão. Clicar copia o original:
 /// o comando que o terminal partiu em duas linhas vai numa só.
 #[test]

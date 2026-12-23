@@ -30,8 +30,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use eframe::egui::{self, Color32, CornerRadius, FontId, Id, RichText, Sense, TextureHandle, TextureOptions, vec2};
 
 pub use comum::{
-    CacheImagens, EstiloNota, MARGEM_ROLAGEM, Miniatura, NotaMedida, data_da_tela, decodificar, em_segundo_plano, estado_do_slide, largura_numeros, numeros,
-    pilula_do_slide, selo, sombra_rolagem, tamanho, texto_cortado, texto_em_linhas, texto_tempo,
+    CacheImagens, EstiloNota, MARGEM_ROLAGEM, Miniatura, NotaMedida, data_da_tela, decodificar, duracao, em_segundo_plano, estado_do_slide, largura_numeros,
+    numeros, pilula_do_slide, selo, sombra_rolagem, tamanho, texto_cortado, texto_em_linhas, texto_tempo,
 };
 
 use crate::api;

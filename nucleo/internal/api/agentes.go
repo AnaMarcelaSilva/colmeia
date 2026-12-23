@@ -36,6 +36,8 @@ func (s *Servidor) rotasAgentes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/agentes/{id}/texto", s.textoDoAgente)
 	mux.HandleFunc("GET /v1/agentes/{id}/conversa", s.conversaDoAgente)
 	mux.HandleFunc("GET /v1/agentes/{id}/plano", s.planoDoAgente)
+	mux.HandleFunc("GET /v1/agentes/{id}/subagentes", s.subagentesDoAgente)
+	mux.HandleFunc("GET /v1/agentes/{id}/subagentes/{sub}", s.conversaDoSubagente)
 	mux.HandleFunc("POST /v1/agentes/{id}/entrada", s.entradaDoAgente)
 }
 

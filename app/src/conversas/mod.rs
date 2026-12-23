@@ -592,7 +592,7 @@ impl Conversas {
             }
             let saida_rolagem = rolagem.show(&mut filho, |ui| {
                 ui.add_space(6.0);
-                let (c, o) = blocos(ui, papo, a.ativo, &a.nome_com_papel());
+                let (c, o) = blocos(ui, &papo.blocos, &papo.abertos, a.ativo && papo.rodando, &a.nome_com_papel());
                 clicado = c;
                 opcao = o;
                 ui.add_space(6.0);
@@ -962,8 +962,9 @@ fn chip_do_tipo(pintor: &egui::Painter, pos: egui::Pos2, conversa: bool) -> Rect
 /// A conversa de cima para baixo: o que você mandou num balão à direita, as
 /// frases do agente em texto corrido, as ferramentas numa linha discreta que
 /// abre no clique, a pergunta numa caixa âmbar com as opções em botões.
-/// Devolve o grupo de ferramentas clicado e a opção escolhida.
-fn blocos(ui: &mut egui::Ui, papo: &Papo, ativo: bool, nome: &str) -> (Option<usize>, Option<u8>) {
+/// `abertos` são os grupos abertos; com `responde`, a última pergunta ganha
+/// os botões. Devolve o grupo de ferramentas clicado e a opção escolhida.
+pub fn blocos(ui: &mut egui::Ui, blocos: &[Bloco], abertos: &HashSet<usize>, responde: bool, nome: &str) -> (Option<usize>, Option<u8>) {
     let p = cores();
     // A vez do agente começa com o nome dele, como numa conversa em grupo.
     let mut nova_vez = true;
@@ -971,8 +972,8 @@ fn blocos(ui: &mut egui::Ui, papo: &Papo, ativo: bool, nome: &str) -> (Option<us
     let mono = FontId::new(PEQUENA, FontFamily::Monospace);
     let mut clicado = None;
     let mut opcao = None;
-    let ultimo = papo.blocos.len().saturating_sub(1);
-    for (i, bloco) in papo.blocos.iter().enumerate() {
+    let ultimo = blocos.len().saturating_sub(1);
+    for (i, bloco) in blocos.iter().enumerate() {
         match bloco {
             Bloco::Seu(t) => {
                 let partes = montar_frase(ui.painter(), t, NORMAL, p.texto, largura * 0.72 - 24.0);
@@ -1031,7 +1032,7 @@ fn blocos(ui: &mut egui::Ui, papo: &Papo, ativo: bool, nome: &str) -> (Option<us
                 if std::mem::take(&mut nova_vez) {
                     rotulo_da_vez(ui, largura, nome);
                 }
-                let aberto = papo.abertos.contains(&i);
+                let aberto = abertos.contains(&i);
                 let tem_detalhe = lista.iter().any(Ferramenta::tem_detalhe);
                 // Por tipo e contagem ("Leu 2 arquivos e rodou 3 comandos"),
                 // com o total das edições; o comando inteiro só aberto.
@@ -1104,7 +1105,7 @@ fn blocos(ui: &mut egui::Ui, papo: &Papo, ativo: bool, nome: &str) -> (Option<us
                     continue;
                 }
                 // As opções viram botões só na última pergunta, com o agente rodando.
-                let com_botoes = i == ultimo && ativo && papo.rodando && !q.opcoes.is_empty();
+                let com_botoes = i == ultimo && responde && !q.opcoes.is_empty();
                 if let Some(n) = cartao_da_pergunta(ui, q, largura.min(640.0), com_botoes, i) {
                     opcao = Some(n);
                 }

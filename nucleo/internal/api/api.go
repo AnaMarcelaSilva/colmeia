@@ -80,6 +80,8 @@ type Servidor struct {
 	paginasDesenhadas cacheDePaginas
 	// planos acha o plano na conversa de cada agente (rota /plano).
 	planos sessoes.Planos
+	// subagentes segue os subagentes de cada conversa (rota /subagentes).
+	subagentes sessoes.Subagentes
 	// muPlano: uma escrita do plano por vez (veja agenteAtualizarPlano).
 	muPlano sync.Mutex
 	// Bancos de dados das conexões do perfil (pools e execuções), o chaveiro
